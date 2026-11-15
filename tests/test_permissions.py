@@ -116,6 +116,23 @@ class PermissionTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('新会话', await model_switch.restart(self.cwd, 12))
         accept.assert_awaited_with('%1', wait=0.5)
 
+    async def test_fresh_codex_can_restart_before_first_rollout(self):
+        # A newly selected Codex pane has no transcript until its first prompt.
+        from src import model_switch
+        backends.set_backend(self.cwd, 'codex')
+        with patch.object(bot, '_find_pane_for_project', AsyncMock(return_value='%1')), \
+             patch.object(backends, 'pane_processes', AsyncMock(return_value=['123'])), \
+             patch.object(backends, 'codex_transcript', AsyncMock(return_value=None)), \
+             patch.object(backends, 'launch_env_args', return_value=[]), \
+             patch.object(backends, 'command', AsyncMock(return_value='')) as command, \
+             patch.object(bot, '_accept_trust_prompt', AsyncMock(return_value=True)), \
+             patch.object(api_server, 'register_pane_watcher', AsyncMock()) as watcher, \
+             patch.object(model_switch.asyncio, 'sleep', AsyncMock()):
+            self.assertIn('新会话', await model_switch.restart(self.cwd, 12))
+        respawn = next(c.args for c in command.await_args_list if c.args[1] == 'respawn-pane')
+        self.assertNotIn('resume', respawn)
+        watcher.assert_not_awaited()
+
     async def test_failed_restart_restores_saved_preference(self):
         backends.set_backend(self.cwd, 'codex')
         permissions.set_mode(self.cwd, 'workspace')

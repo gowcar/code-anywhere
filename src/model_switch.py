@@ -17,11 +17,12 @@ async def restart(cwd: str, topic_id: int) -> str:
         return "当前没有运行中的终端，下一条消息启动时生效。"
     if backend == "codex":
         found = await backends.codex_transcript(pane, cwd)
-        if not found:
-            raise RuntimeError("无法确认当前 Codex 会话 ID，未重启终端。先发一条消息后再切换。")
-        sid = found[0]
-        backends.remember_codex(cwd, sid)
-        argv = backends.codex_launch_args(cwd, resume_id=sid)
+        if found:
+            backends.remember_codex(cwd, found[0])
+        # A fresh Codex process has no rollout until its first prompt. A saved
+        # resume ID still has to reconnect to that exact thread below.
+        argv = backends.codex_launch_args(cwd, resume_id=found[0] if found else None)
+        sid = argv[-1] if len(argv) >= 2 and argv[-2] == "resume" else None
     else:
         sid = next((s for s, v in api_server.terminal_sessions.items()
                     if v.get("tmux_pane") == pane and v.get("backend", "claude") == "claude"), None)
@@ -32,14 +33,23 @@ async def restart(cwd: str, topic_id: int) -> str:
     await backends.command("tmux", "respawn-pane", "-k", "-t", pane, "-c", cwd,
                            *backends.launch_env_args(backend), *argv)
     log.info("[model] restarted %s pane=%s sid=%s argv=%s", backend, pane, sid, argv[1:])
+    stable_polls = 0
     for _ in range(40):
         await asyncio.sleep(0.5)
         # 第一次在这个目录跑这个 CLI 会弹“是否信任此文件夹”：默认选项是退出，不处理就会卡住，
         # 用户紧接着发的消息还会被当成回车把 CLI 退掉（2026-10-24 digital-buddy 从 Codex 切 Claude）
         await bot._accept_trust_prompt(pane, wait=0.5)
         if not await backends.pane_processes(pane, backend):
+            stable_polls = 0
             continue
         if backend == "codex":
+            if sid is None:
+                # There is nothing to watch yet; the first user turn creates
+                # the rollout and the normal message path attaches its watcher.
+                stable_polls += 1
+                if stable_polls >= 4:
+                    break
+                continue
             resumed = await backends.codex_transcript(pane, cwd)
             if resumed and resumed[0] == sid and await api_server.register_pane_watcher(pane, cwd):
                 break
