@@ -15,7 +15,7 @@ from src.config import PROJECT_ROOT
 
 PREFS_FILE = PROJECT_ROOT / ".model-prefs.json"
 
-# Claude 精选清单（2026-11-10 按网关 /v1/models 核对）：(别名, 模型 ID, 显示名)；/model 菜单按此顺序两两一行
+# Anthropic 协议精选清单：(别名, 模型 ID, 显示名)；/model 菜单按此顺序两两一行
 CLAUDE_MODELS = [
     ("fable", "claude-fable-5-2", "Fable 5.2"),
     ("fable-5.1", "claude-fable-5-1", "Fable 5.1"),
@@ -23,6 +23,8 @@ CLAUDE_MODELS = [
     ("opus-200k", "claude-opus-5-5", "Opus 5.5"),
     ("sonnet", "claude-sonnet-5-5", "Sonnet 5.5"),
     ("haiku", "claude-haiku-5-5", "Haiku 5.5"),
+    ("deepseek-flash", "deepseek/deepseek-v4-flash", "DeepSeek V4 Flash"),
+    ("deepseek-pro", "deepseek/deepseek-v4-pro", "DeepSeek V4 Pro"),
 ]
 CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 CLAUDE_PERMISSIONS = {"full": "bypass（跳过所有审批）", "default": "逐项审批（TG 弹按钮）"}

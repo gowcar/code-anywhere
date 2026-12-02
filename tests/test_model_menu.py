@@ -33,10 +33,11 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(rows[1], ["Fable 5.2", "Fable 5.1"])
         self.assertEqual(rows[2], ["✅ Opus 5.5 · 1M", "Opus 5.5"])
         self.assertEqual(rows[3], ["Sonnet 5.5（默认）", "Haiku 5.5"])
-        self.assertEqual(rows[4], ["── Codex (GPT) ──"])
-        self.assertEqual(rows[5], ["GPT-6-Sol", "GPT-6-Luna（默认）"])
-        self.assertEqual(rows[6], ["── 思考强度 effort ──"])
-        self.assertEqual(rows[7], ["low", "medium", "✅ high", "xhigh", "max"])
+        self.assertEqual(rows[4], ["DeepSeek V4 Flash", "DeepSeek V4 Pro"])
+        self.assertEqual(rows[5], ["── Codex (GPT) ──"])
+        self.assertEqual(rows[6], ["GPT-6-Sol", "GPT-6-Luna（默认）"])
+        self.assertEqual(rows[7], ["── 思考强度 effort ──"])
+        self.assertEqual(rows[8], ["low", "medium", "✅ high", "xhigh", "max"])
         self.assertEqual(rows[-1], ["✅ Full", "逐项审批"])
         for row in markup.inline_keyboard:
             for b in row:
@@ -58,6 +59,8 @@ class CallbackParseTests(unittest.TestCase):
         self.assertEqual((req.engine, req.model, req.effort), ("codex", "gpt-6-sol", None))
         req = model_menu.parse_callback("md:m:claude:sonnet", cur(), CATALOG)
         self.assertEqual((req.engine, req.model), ("claude", "claude-sonnet-5-5"))
+        req = model_menu.parse_callback("md:m:claude:deepseek-pro", cur(), CATALOG)
+        self.assertEqual((req.engine, req.model), ("claude", "deepseek/deepseek-v4-pro"))
         self.assertEqual(model_menu.parse_callback("md:e:max", cur(), CATALOG).effort, "max")
         self.assertEqual(model_menu.parse_callback("md:p:default", cur(), CATALOG).permission, "default")
 
