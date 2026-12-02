@@ -20,7 +20,7 @@ cd ~/workspace/code-anywhere
 | auth | Claude（`claude auth status` 或 `.env` 的 `ANTHROPIC_API_KEY`）、Codex（登录或 config.toml 网关） |
 | telegram | 验证 BOT_TOKEN（getMe）；默认私聊 Thread 模式：你在 BotFather 打开 Threaded Mode，再在和 bot 的私聊里发一句话，自动识别你的 TG 用户 ID 写入 `.env`（ALLOWED_USERS 只放你自己）。也兼容话题群组 |
 | hooks | Claude hooks 写入 `~/.claude/settings.json` |
-| mcp | local-sessions、browser（共享浏览器）注册到 Claude 用户级配置与 Codex |
+| mcp | local-sessions、browser（共享浏览器）、vision（每次新 GPT 会话的无状态读图）注册到 Claude 用户级配置与 Codex |
 | browser | 共享浏览器：Playwright MCP、Chromium、Xvfb / x11vnc、远程查看（cloudflared、websockify、noVNC，免 sudo）、技能 shared-browser。仅 Linux |
 | rules | `provision/templates/global-rules.md` 写入 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md` 的标记块，不动其他内容 |
 | gitlab | 可选：令牌存 `~/.config/gitlab-token`（600）并登录 glab；创建 `~/workspace/issue-desk`（Sonnet 5 / medium / bypass） |

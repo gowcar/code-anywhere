@@ -41,6 +41,13 @@ class MergeBlockTests(unittest.TestCase):
         self.assertIn("不要仅为看图启用共享浏览器", rules)
         self.assertIn("“打开看看”“看一下界面”不构成使用条件", skill)
 
+    def test_rules_describe_stateless_vision_tool(self):
+        rules = (setup.TEMPLATES / "global-rules.md").read_text()
+        self.assertIn("vision MCP", rules)
+        self.assertIn("`read_image(path)`", rules)
+        self.assertIn("全新的 GPT/Codex 临时会话", rules)
+        self.assertIn("不 resume", rules)
+
     def test_repo_hygiene_policy_requires_clean_pushed_worktrees(self):
         rules = (setup.TEMPLATES / "global-rules.md").read_text()
         self.assertIn("开工先运行 `git status --short --branch`", rules)

@@ -32,6 +32,7 @@ CONFIG_FILE = Path(os.getenv("CODE_ANYWHERE_CONFIG", str(Path.home() / ".config"
 LEGACY_ENV = REPO / ".env"   # 旧位置：只读，合并进 CONFIG_FILE
 MCP_CMD = str(REPO / "scripts" / "session-mcp")
 BROWSER_MCP_CMD = str(REPO / "scripts" / "browser-mcp")
+VISION_MCP_CMD = str(REPO / "scripts" / "vision-mcp")
 PLAYWRIGHT_MCP = HOME / ".local" / "share" / "code-anywhere" / "playwright-mcp"
 PLAYWRIGHT_MCP_VERSION = "0.0.83"
 BEGIN, END = "<!-- code-anywhere:begin -->", "<!-- code-anywhere:end -->"
@@ -579,8 +580,8 @@ def step_hooks():
 
 
 def step_mcp():
-    """local-sessions 与共享浏览器 browser 两个 MCP（Claude 与 Codex 两边）"""
-    for name, cmd in (("local-sessions", MCP_CMD), ("browser", BROWSER_MCP_CMD)):
+    """local-sessions、共享浏览器与无状态 GPT 读图 MCP（Claude 与 Codex 两边）"""
+    for name, cmd in (("local-sessions", MCP_CMD), ("browser", BROWSER_MCP_CMD), ("vision", VISION_MCP_CMD)):
         if which("claude"):
             if run([which("claude"), "mcp", "get", name]).returncode == 0:
                 ok(f"Claude 已注册 {name}")
@@ -908,7 +909,7 @@ def uninstall() -> None:
         with contextlib.redirect_stdout(io.StringIO()):
             hook_install.uninstall()
         ok("已从 ~/.claude/settings.json 移除 code-anywhere 的 hooks（其他设置不动）")
-    for name in ("local-sessions", "browser"):
+    for name in ("local-sessions", "browser", "vision"):
         if which("claude") and run([which("claude"), "mcp", "get", name]).returncode == 0:
             run([which("claude"), "mcp", "remove", "--scope", "user", name])
             ok(f"已从 Claude 注销 MCP：{name}")
