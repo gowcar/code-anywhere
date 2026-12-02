@@ -33,9 +33,9 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(model_prefs.parse(["fable5.1"], "claude", catalog).model, "claude-fable-5-1")
         self.assertEqual(model_prefs.parse(["fable"], "claude", catalog).model, "claude-fable-5-2")
         self.assertEqual(model_prefs.parse(["deepseekflash"], "claude", catalog).model,
-                         "deepseek/deepseek-v4-flash")
+                         "deepseek/deepseek-v4-flash[1m]")
         self.assertEqual(model_prefs.parse(["DeepSeek V4 Pro"], "claude", catalog).model,
-                         "deepseek/deepseek-v4-pro")
+                         "deepseek/deepseek-v4-pro[1m]")
         self.assertEqual(model_prefs.parse(["gpt5.6terra"], "claude", catalog).model, "gpt-5.6-terra")
 
     def test_rejections(self):
@@ -77,7 +77,7 @@ class LaunchArgsTests(unittest.TestCase):
     def test_deepseek_model_id_is_passed_to_claude(self):
         model_prefs.update(self.cwd, "claude", model="deepseek/deepseek-v4-flash")
         self.assertEqual(backends.claude_launch_args(self.cwd),
-                         ["claude", "--model", "deepseek/deepseek-v4-flash"])
+                         ["claude", "--model", "deepseek/deepseek-v4-flash[1m]"])
 
     def test_legacy_nas_permission_file_is_honored_until_overridden(self):
         legacy = Path(self.cwd).parent / "claude-permissions.json"

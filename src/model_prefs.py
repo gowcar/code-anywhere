@@ -23,8 +23,8 @@ CLAUDE_MODELS = [
     ("opus-200k", "claude-opus-5-5", "Opus 5.5"),
     ("sonnet", "claude-sonnet-5-5", "Sonnet 5.5"),
     ("haiku", "claude-haiku-5-5", "Haiku 5.5"),
-    ("deepseek-flash", "deepseek/deepseek-v4-flash", "DeepSeek V4 Flash"),
-    ("deepseek-pro", "deepseek/deepseek-v4-pro", "DeepSeek V4 Pro"),
+    ("deepseek-flash", "deepseek/deepseek-v4-flash[1m]", "DeepSeek V4 Flash · 1M"),
+    ("deepseek-pro", "deepseek/deepseek-v4-pro[1m]", "DeepSeek V4 Pro · 1M"),
 ]
 CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 CLAUDE_PERMISSIONS = {"full": "bypass（跳过所有审批）", "default": "逐项审批（TG 弹按钮）"}
@@ -89,6 +89,11 @@ LEGACY_CLAUDE_PERMISSIONS = PROJECT_ROOT / ".claude-permissions.json"  # nas 旧
 def get(cwd: str, engine: str) -> dict:
     key = str(Path(cwd).resolve())
     prefs = dict(_load().get(key, {}).get(engine, {}))
+    if engine == "claude" and prefs.get("model") in {
+        "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro"
+    }:
+        # Upgrade preferences saved before DeepSeek's 1M gateway suffix was enabled.
+        prefs["model"] += "[1m]"
     if engine == "claude" and "permission" not in prefs:
         try:
             legacy = json.loads(LEGACY_CLAUDE_PERMISSIONS.read_text()).get(key)
@@ -126,7 +131,8 @@ def _norm(text: str) -> str:
 def _claude_model(token: str) -> str | None:
     key = _norm(token)
     for alias, model_id, name in CLAUDE_MODELS:   # 清单里同名的以靠前的为准（opus5.5 → 1M 上下文版）
-        names = {alias, model_id, model_id.removeprefix("claude-"), name, name.split("·")[0]}
+        names = {alias, model_id, model_id.removesuffix("[1m]"), model_id.removeprefix("claude-"),
+                 name, name.split("·")[0]}
         if key in {_norm(n) for n in names}:
             return model_id
     return None

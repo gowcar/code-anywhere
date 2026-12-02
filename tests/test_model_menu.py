@@ -33,7 +33,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(rows[1], ["Fable 5.2", "Fable 5.1"])
         self.assertEqual(rows[2], ["✅ Opus 5.5 · 1M", "Opus 5.5"])
         self.assertEqual(rows[3], ["Sonnet 5.5（默认）", "Haiku 5.5"])
-        self.assertEqual(rows[4], ["DeepSeek V4 Flash", "DeepSeek V4 Pro"])
+        self.assertEqual(rows[4], ["DeepSeek V4 Flash · 1M", "DeepSeek V4 Pro · 1M"])
         self.assertEqual(rows[5], ["── Codex (GPT) ──"])
         self.assertEqual(rows[6], ["GPT-6-Sol", "GPT-6-Luna（默认）"])
         self.assertEqual(rows[7], ["── 思考强度 effort ──"])
@@ -60,7 +60,7 @@ class CallbackParseTests(unittest.TestCase):
         req = model_menu.parse_callback("md:m:claude:sonnet", cur(), CATALOG)
         self.assertEqual((req.engine, req.model), ("claude", "claude-sonnet-5-5"))
         req = model_menu.parse_callback("md:m:claude:deepseek-pro", cur(), CATALOG)
-        self.assertEqual((req.engine, req.model), ("claude", "deepseek/deepseek-v4-pro"))
+        self.assertEqual((req.engine, req.model), ("claude", "deepseek/deepseek-v4-pro[1m]"))
         self.assertEqual(model_menu.parse_callback("md:e:max", cur(), CATALOG).effort, "max")
         self.assertEqual(model_menu.parse_callback("md:p:default", cur(), CATALOG).permission, "default")
 
