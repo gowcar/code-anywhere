@@ -44,6 +44,7 @@ class ReceiptTests(unittest.TestCase):
     def test_text_left_in_composer_is_reported(self):
         self.run_confirm("帮我看看日志", screen="› 帮我看看日志")
         self.assertIn("停在终端输入框里", self.message.reply_text.await_args.args[0])
+        self.assertIn("直接重发可能把两条话拼在一起", self.message.reply_text.await_args.args[0])
 
     def test_claude_queued_command_counts_as_received(self):
         with self.path.open("a") as f:   # Claude 一轮进行中收到的消息记为 queued_command 附件

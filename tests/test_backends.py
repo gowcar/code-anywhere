@@ -58,6 +58,28 @@ class TrustPromptTests(unittest.TestCase):
         self.assertEqual(bot._trust_prompt_state('❯ \n  -- INSERT --'), (False, False))
 
 
+class ClaudeStartupDeliveryTests(unittest.TestCase):
+    def test_late_session_start_is_still_awaited(self):
+        clock = [0.0]
+
+        async def advance(seconds):
+            clock[0] += seconds
+            if clock[0] >= 10:
+                api_server.terminal_sessions['late'] = {'tmux_pane': '%24', 'backend': 'claude'}
+
+        with patch.dict(api_server.terminal_sessions, {}, clear=True), \
+             patch.object(bot.time, 'time', side_effect=lambda: clock[0]), \
+             patch.object(bot.asyncio, 'sleep', side_effect=advance):
+            self.assertEqual(asyncio.run(bot._hook_session_for_pane('%24')), 'late')
+        self.assertGreaterEqual(clock[0], 10)
+
+    def test_existing_claude_draft_is_distinct_from_empty_prompt(self):
+        rule = '─' * 50
+        self.assertFalse(bot._claude_composer_has_draft(f'{rule}\n❯ \n{rule}\n-- INSERT --'))
+        self.assertTrue(bot._claude_composer_has_draft(f'{rule}\n❯ 首条未提交指令\n{rule}\n-- INSERT --'))
+        self.assertFalse(bot._claude_composer_has_draft(f'❯ 已发送的历史消息\n{rule}\n❯ \n{rule}'))
+
+
 class HookSessionTests(unittest.TestCase):
     def test_prefers_hook_registered_claude_session_for_pane(self):
         sessions = {'old': {'tmux_pane': '%1', 'backend': 'codex'},

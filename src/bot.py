@@ -990,7 +990,8 @@ async def _accept_trust_prompt(pane_id: str, wait: float = 4.0) -> bool:
     return True
 
 
-async def _hook_session_for_pane(pane_id: str, wait: float = 8.0) -> str | None:
+async def _hook_session_for_pane(pane_id: str, wait: float = 30.0) -> str | None:
+    """Cold Claude startup can report SessionStart well after its process is stable."""
     from src.api_server import terminal_sessions
     deadline = time.time() + wait
     while time.time() < deadline:
@@ -1547,6 +1548,21 @@ def _composer_text(screen: str) -> str:
     return "\n".join(lines[-6:])
 
 
+def _claude_composer_has_draft(screen: str) -> bool:
+    """Only inspect Claude's bounded composer, never history or status text."""
+    lines = screen.rstrip().splitlines()
+    rules = [i for i, line in enumerate(lines) if line.strip() and set(line.strip()) <= set("─━")]
+    if len(rules) < 2:
+        return False
+    for line in lines[rules[-2] + 1:rules[-1]]:
+        draft = line.strip()
+        if draft.startswith(("❯", "›")):
+            draft = draft[1:].strip()
+        if draft:
+            return True
+    return False
+
+
 async def _rebind_claude(pane: str, cwd: str, transcript: str, reason: str,
                          start_offsets: dict[str, int] | None = None) -> None:
     """桥接看的不是这个终端当前的会话日志（/clear 或新会话时 hook 通知没送到）：改看新日志。
@@ -1605,10 +1621,13 @@ async def _confirm_delivery(message, pane: str, cwd: str, text: str, path: str, 
     screen = await _capture_pane(pane)
     if busy and snippet in screen:  # 还在队列里排着：没丢，只是这一轮还没做完
         return
-    where = "停在终端输入框里没有发出去" if snippet in _composer_text(screen) else "没有进入会话"
+    in_composer = snippet in _composer_text(screen)
+    where = "停在终端输入框里没有发出去" if in_composer else "没有进入会话"
     log.warning("[receipt] 消息未被会话签收 pane=%s where=%s snippet=%s", pane, where, snippet)
     try:
-        await message.reply_text(f"⚠️ 这条消息{where}，会话没收到。请重发；如果一直这样，可以 /screen 看看终端状态。\n\n原文：{text[:500]}",
+        action = ("请先用 /screen 检查并提交或清空终端草稿，再重发；直接重发可能把两条话拼在一起。"
+                  if in_composer else "请重发；如果一直这样，可以 /screen 看看终端状态。")
+        await message.reply_text(f"⚠️ 这条消息{where}，会话没收到。{action}\n\n原文：{text[:500]}",
                                  parse_mode=None)
     except Exception:
         pass
@@ -1790,6 +1809,10 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
             await message.reply_text("⚠️ 终端停在选择题上，取消失败，这条消息没有发出。请 /screen 看看终端。")
             return
         await message.reply_text("终端在等你回答选择题：已取消这道题，把你的话直接交给会话。")
+
+    if backends.get_backend(cwd) == "claude" and _claude_composer_has_draft(await _capture_pane(target_pane)):
+        await message.reply_text("⚠️ 终端输入框已有未提交文字，本条未追加。请先用 /screen 检查并提交或清空草稿，再重发本条。")
+        return
 
     # 标记：来源=TG（watcher 跳过 user event ephemeral 避免重复）+ 本轮首条 assistant text 应 quote-reply 到这条用户消息
     if not is_private and topic_id:
