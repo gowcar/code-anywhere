@@ -933,11 +933,21 @@ _SHELL_CMDS = {"fish", "bash", "zsh", "sh", "tcsh", "csh", "ksh", "dash"}
 
 
 async def _pane_has_claude(pane_id: str) -> bool:
-    return bool(await backends.pane_processes(pane_id, "claude"))
+    return await _pane_is_live(pane_id) and bool(await backends.pane_processes(pane_id, "claude"))
 
 
 async def _pane_has_backend(pane_id: str, cwd: str) -> bool:
-    return bool(await backends.pane_processes(pane_id, backends.get_backend(cwd)))
+    return await _pane_is_live(pane_id) and bool(await backends.pane_processes(pane_id, backends.get_backend(cwd)))
+
+
+async def _pane_is_live(pane_id: str) -> bool:
+    """Reject remain-on-exit panes before inspecting their recycled TTY."""
+    try:
+        return await backends.command(
+            "tmux", "display-message", "-p", "-t", pane_id, "#{pane_dead}",
+        ) == "0"
+    except (OSError, RuntimeError, asyncio.TimeoutError):
+        return False
 
 
 # 新目录首启的信任框：Claude 默认选中 "No, exit"，Codex 默认 "Trust and continue"。

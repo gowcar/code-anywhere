@@ -79,6 +79,19 @@ class ClaudeStartupDeliveryTests(unittest.TestCase):
         self.assertTrue(bot._claude_composer_has_draft(f'{rule}\n❯ 首条未提交指令\n{rule}\n-- INSERT --'))
         self.assertFalse(bot._claude_composer_has_draft(f'❯ 已发送的历史消息\n{rule}\n❯ \n{rule}'))
 
+    def test_dead_pane_is_rejected_before_recycled_tty_process_check(self):
+        processes = AsyncMock(return_value=['claude'])
+        with patch.object(bot.backends, 'command', AsyncMock(return_value='1')), \
+             patch.object(bot.backends, 'pane_processes', processes):
+            self.assertFalse(asyncio.run(bot._pane_has_backend('%20', '/nfc')))
+        processes.assert_not_awaited()
+
+    def test_live_pane_still_checks_selected_backend_process(self):
+        with patch.object(bot.backends, 'command', AsyncMock(return_value='0')), \
+             patch.object(bot.backends, 'get_backend', return_value='claude'), \
+             patch.object(bot.backends, 'pane_processes', AsyncMock(return_value=['314912'])):
+            self.assertTrue(asyncio.run(bot._pane_has_backend('%24', '/nfc')))
+
 
 class HookSessionTests(unittest.TestCase):
     def test_prefers_hook_registered_claude_session_for_pane(self):
