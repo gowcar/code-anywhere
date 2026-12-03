@@ -1,4 +1,4 @@
-"""Deliver local files explicitly referenced in public Codex replies."""
+"""Deliver local files explicitly referenced in public agent replies."""
 
 import logging
 import os
@@ -12,6 +12,7 @@ log = logging.getLogger("code-anywhere.images")
 _markdown = mistune.create_markdown(renderer="ast")
 _image_extensions = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 _temporary_roots = (Path("/tmp"), Path("/var/tmp"))
+_delivery_directories = (".attachments", "handoffs")
 _max_bytes = 50 * 1024 * 1024
 _editor_line_suffix = re.compile(r":\d+(?::\d+)?$")
 
@@ -40,8 +41,8 @@ def _linked_attachment_candidates(text: str, cwd: str) -> list[tuple[Path, str |
         for node in nodes:
             # Preserve the legacy image convenience: a codespan containing only an
             # image path (or a one-path text fence) is an explicit attachment.
-            # Other file types require a Markdown link so ordinary source-path
-            # mentions do not unexpectedly upload repository contents.
+            # Non-images are also explicit in delivery-owned directories; other
+            # source-path mentions still require a Markdown link to avoid leaks.
             plain_fence = (node["type"] == "block_code"
                            and node.get("style") == "fenced"
                            and node.get("attrs", {}).get("info", "").strip().lower()
@@ -49,9 +50,14 @@ def _linked_attachment_candidates(text: str, cwd: str) -> list[tuple[Path, str |
             if node["type"] == "codespan" or plain_fence:
                 raw = node.get("raw", "").strip()
                 raw_path = Path(unquote(urlsplit(raw).path))
+                requested = root / raw_path
+                delivery_path = any(
+                    requested.resolve().is_relative_to((root / directory).resolve())
+                    for directory in _delivery_directories
+                )
                 if (raw.startswith(("/", "./", ".attachments/", "file:///"))
                         and "\n" not in raw
-                        and raw_path.suffix.lower() in _image_extensions):
+                        and (raw_path.suffix.lower() in _image_extensions or delivery_path)):
                     visit([{"type": "link", "attrs": {"url": raw}}])
             if node["type"] in {"image", "link"}:
                 try:

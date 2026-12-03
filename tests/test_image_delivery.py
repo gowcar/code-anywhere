@@ -29,6 +29,9 @@ class ImageDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.picture.write_bytes(b'\x89PNG\r\n\x1a\nfixture')
         self.html = self.root / 'manual.html'
         self.html.write_text('<!doctype html><title>Manual</title>')
+        (self.root / 'handoffs').mkdir()
+        self.handoff = self.root / 'handoffs' / 'HANDOFF.md'
+        self.handoff.write_text('# Handoff')
         self.text = f'![screen](<{self.picture}>) [again](screen%20shot.png)'
 
     def test_links_spaces_reference_links_and_dedup(self):
@@ -70,6 +73,15 @@ class ImageDeliveryTests(unittest.IsolatedAsyncioTestCase):
         source.write_text('print("ok")')
         self.assertEqual(linked_attachments(f'路径：`{self.html}`', str(self.root)), [])
         self.assertEqual(linked_attachments(f'[源码]({source}:12)', str(self.root)), [])
+
+    async def test_handoff_code_path_uploads_as_document(self):
+        fake = SimpleNamespace(send_document=AsyncMock(return_value=SimpleNamespace(message_id=65)),
+                               send_message=AsyncMock())
+        text = f'交接文档绝对路径：\n\n`{self.handoff}`'
+        self.assertEqual(linked_attachments(text, str(self.root)), [self.handoff])
+        receipts = await send_linked_attachments(fake, text, str(self.root), 34, 202)
+        self.assertEqual(receipts, [(str(self.handoff), 65)])
+        self.assertEqual(fake.send_document.call_args.kwargs['filename'], 'HANDOFF.md')
 
     def test_extensionless_markdown_link_uploads(self):
         archive = self.root / 'artifact'
@@ -203,6 +215,34 @@ class ImageDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(.05)
                 self.assertEqual(fake.send_document.await_count, 1)
                 self.assertEqual(fake.send_document.call_args.kwargs['filename'], 'manual.html')
+                self.assertEqual(fake.send_message.await_count, 1)
+            finally:
+                task.cancel()
+                await task
+
+    async def test_claude_watcher_uploads_handoff_code_path(self):
+        text = f'交接文档绝对路径：\n\n`{self.handoff}`'
+        rollout = self.root / 'claude-handoff.jsonl'
+        rollout.write_text(json.dumps({
+            'type': 'assistant', 'uuid': 'reply-handoff',
+            'message': {'content': [{'type': 'text', 'text': text}]},
+        }) + '\n')
+        fake = SimpleNamespace(send_document=AsyncMock(return_value=SimpleNamespace(message_id=66)),
+                               send_message=AsyncMock())
+        sessions = {'file-test': {'cwd': str(self.root), 'backend': 'claude'}}
+        with patch.object(api_server, '_bot', fake), \
+             patch.object(api_server, 'terminal_sessions', sessions), \
+             patch.object(backends, 'get_backend', return_value='claude'), \
+             patch.object(api_server, 'broadcast_event'):
+            task = asyncio.create_task(api_server._watch_transcript(
+                'file-test', str(rollout), 206, 34, start_pos=0))
+            try:
+                for _ in range(30):
+                    if fake.send_document.await_count:
+                        break
+                    await asyncio.sleep(.05)
+                self.assertEqual(fake.send_document.await_count, 1)
+                self.assertEqual(fake.send_document.call_args.kwargs['filename'], 'HANDOFF.md')
                 self.assertEqual(fake.send_message.await_count, 1)
             finally:
                 task.cancel()
