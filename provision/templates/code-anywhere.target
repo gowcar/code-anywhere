@@ -1,0 +1,8 @@
+[Unit]
+# Managed by {{REPO}}/provision/setup.py
+Description=Code Anywhere multi-process service
+Wants=code-anywhere-telegram-gateway.service code-anywhere-runtime.service code-anywhere-guardian.service
+After=network-online.target
+
+[Install]
+WantedBy=default.target

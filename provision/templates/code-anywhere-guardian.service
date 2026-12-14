@@ -1,0 +1,21 @@
+[Unit]
+Description=Code Anywhere Guardian Worker
+PartOf=code-anywhere.target
+After=network-online.target code-anywhere-telegram-gateway.service
+Wants=network-online.target code-anywhere-telegram-gateway.service
+
+[Service]
+Type=simple
+WorkingDirectory={{REPO}}
+ExecStart={{REPO}}/.venv/bin/python -m src.guardian.main
+KillMode=process
+Environment=PATH={{PATH}}
+Environment=PYTHONUNBUFFERED=1
+Environment=CODE_ANYWHERE_NO_BOT_TOKEN=1
+Restart=always
+RestartSec=2
+StandardOutput=append:{{REPO}}/logs/guardian-worker.log
+StandardError=append:{{REPO}}/logs/guardian-worker.log
+
+[Install]
+WantedBy=code-anywhere.target

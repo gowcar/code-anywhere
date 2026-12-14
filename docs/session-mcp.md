@@ -23,7 +23,7 @@ uv pip install --python .venv/bin/python -r requirements-mcp.txt
 ```
 
 客户端使用其他配置格式时，设置同一个启动命令即可。脚本自动进入项目目录。
-MCP 本身无需独立守护进程；由客户端启动。HTTP 服务随 `code-anywhere.service` 运行。
+MCP 本身无需独立守护进程；由客户端启动。Linux 上 HTTP 服务随 `code-anywhere-runtime.service` 运行；macOS 单进程部署仍随 launchd 主服务运行。
 未自动改写其他会话的 MCP 配置，现有 CLI 可能需要重新加载配置才能使用新工具。
 
 ## 工具

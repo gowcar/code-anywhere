@@ -6,10 +6,12 @@
 
 ```mermaid
 flowchart LR
-    phone["📱 Telegram 私聊<br/>Thread = 项目"] <-->|Bot API| bridge["code-anywhere<br/>常驻服务"]
-    bridge <-->|tmux 注入 / 读取会话日志| cli1["Claude Code<br/>项目 A"]
-    bridge <--> cli2["Codex<br/>项目 B"]
-    bridge <--> cli3["…更多项目"]
+    phone["📱 Telegram 私聊<br/>Thread = 项目"] <-->|Bot API| gateway["Telegram Gateway<br/>唯一持有 Bot Token"]
+    gateway <--> guardian["Guardian Worker<br/>独立管理面"]
+    gateway <--> runtime["Runtime Worker<br/>普通项目"]
+    runtime <-->|tmux 注入 / 读取会话日志| cli1["Claude Code<br/>项目 A"]
+    runtime <--> cli2["Codex<br/>项目 B"]
+    guardian <--> cli3["Codex<br/>Guardian"]
     laptop["💻 电脑终端<br/>tmux attach"] <--> cli1
 ```
 
@@ -45,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.s
 curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.sh | bash -s -- --uninstall
 ```
 
-**4. 开始用**：私聊里会自动出现两个内置 Thread：**code-anywhere**（总体协调）和 **issue-desk**（反馈问题）。新项目发 `/new 项目名`（加 `codex` 用 Codex）。
+**4. 开始用**：私聊里会自动出现 **Guardian**（独立管理面）、**code-anywhere**（总体协调）和 **issue-desk**（反馈问题）。新项目发 `/new 项目名`（加 `codex` 用 Codex）。
 
 **5. 想要更多能力，直接在 code-anywhere 的 Thread 里说**，比如“配置 issue 流程”（GitHub 或 GitLab：在 issue-desk 里口头提问题，修好后 `/issues` 点按钮验收）、“用自己的隧道做远程查看”。
 
@@ -87,7 +89,8 @@ curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.s
 
 作者日常重度使用了几个月，下面这些都是踩过坑后的设计：
 
-- **服务挂了会自己起来**：systemd / launchd 常驻，开机自启，异常退出 5 秒内重启。
+- **管理面与项目运行时隔离**：Linux 上 Telegram Gateway、Guardian Worker、Runtime Worker 是三个进程；普通 Runtime 故障时 Guardian 仍可维护和恢复。
+- **服务挂了会自己起来**：systemd / launchd 常驻，开机自启，异常退出后自动重启。
 - **重启不丢消息**：每个会话转发到哪里都记在磁盘上，服务重启后从断点补发。
 - **只认真实的 CLI 会话**：按 tmux 进程和会话日志定位，不会把消息投错项目。
 - **新目录首次启动不吞消息**：自动处理 Claude / Codex 的“信任此目录”确认框。
@@ -131,7 +134,7 @@ flowchart LR
 ## 常见问题
 
 - **一个 bot 能给两台机器用吗？** 不能，同一时间只能被一台机器接收。换机器就新建 bot，或先停掉旧机器的服务。
-- **服务怎么重启 / 看日志？** `systemctl --user restart code-anywhere`，日志在 `logs/code-anywhere.log`。不要用 `./code-anywhere.sh start`，会起第二个实例抢消息。
+- **服务怎么重启 / 看日志？** 用 `ca restart` / `ca logs`。Linux 三进程分别是 `code-anywhere-telegram-gateway`、`code-anywhere-runtime`、`code-anywhere-guardian`；不要用 `./code-anywhere.sh start`，会起第二个实例抢消息。
 - **换了 Node 版本后 CLI 起不来？** 重跑 `./setup`，它会按新位置重写服务的 PATH。
 
 ## 开发

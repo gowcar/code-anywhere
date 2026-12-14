@@ -1,7 +1,10 @@
 """provision/setup.py pure helpers; no network, no filesystem outside temp dirs."""
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     "provision_setup", Path(__file__).resolve().parent.parent / "provision" / "setup.py")
@@ -117,12 +120,100 @@ class UninstallTests(unittest.TestCase):
         self.assertFalse(any("systemctl" in c.args[0] for c in run.call_args_list))
 
 
+class ServiceCutoverTests(unittest.TestCase):
+    def _legacy_home(self, home: str) -> Path:
+        unit_dir = Path(home) / ".config/systemd/user"
+        unit_dir.mkdir(parents=True)
+        (unit_dir / "code-anywhere.service").write_text(
+            f"WorkingDirectory={setup.REPO}\n"
+        )
+        return unit_dir
+
+    def test_guardian_bootstrap_failure_does_not_write_units_or_stop_legacy(self):
+        with tempfile.TemporaryDirectory() as home:
+            unit_dir = self._legacy_home(home)
+            calls = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append(cmd)
+                if cmd[:3] == ["git", "-C", str(setup.REPO)]:
+                    return SimpleNamespace(returncode=0, stdout="deadbeef\n")
+                if "bootstrap-guardian.py" in " ".join(cmd):
+                    return SimpleNamespace(returncode=1, stdout="")
+                if cmd[-2:] == ["is-active", "code-anywhere"]:
+                    return SimpleNamespace(returncode=0, stdout="active\n")
+                return SimpleNamespace(returncode=0, stdout="inactive\n")
+
+            with patch.object(setup, "HOME", Path(home)), patch.object(setup, "IS_MAC", False), \
+                 patch.object(setup, "run", side_effect=fake_run), patch.object(setup, "ask", return_value=True), \
+                 patch.object(setup, "CHECK_ONLY", False), patch.object(setup, "PROBLEMS", []):
+                setup.step_service()
+
+            self.assertFalse((unit_dir / "code-anywhere-telegram-gateway.service").exists())
+            self.assertFalse(any(cmd[:5] == ["systemctl", "--user", "disable", "--now", "code-anywhere"]
+                                 for cmd in calls))
+
+    def test_cutover_bootstraps_before_stopping_legacy(self):
+        with tempfile.TemporaryDirectory() as home:
+            unit_dir = self._legacy_home(home)
+            calls = []
+            split_active = set()
+            legacy_active = True
+
+            def fake_run(cmd, **kwargs):
+                nonlocal legacy_active
+                calls.append(cmd)
+                if cmd[:3] == ["git", "-C", str(setup.REPO)]:
+                    return SimpleNamespace(returncode=0, stdout="deadbeef\n")
+                if "bootstrap-guardian.py" in " ".join(cmd):
+                    return SimpleNamespace(returncode=0, stdout="")
+                if cmd[:3] == ["systemctl", "--user", "is-enabled"]:
+                    return SimpleNamespace(returncode=1, stdout="disabled\n")
+                if cmd[:3] == ["systemctl", "--user", "is-active"]:
+                    unit = cmd[-1]
+                    active = legacy_active if unit == "code-anywhere" else unit in split_active
+                    return SimpleNamespace(returncode=0 if active else 3,
+                                           stdout="active\n" if active else "inactive\n")
+                if cmd[:5] == ["systemctl", "--user", "disable", "--now", "code-anywhere"]:
+                    legacy_active = False
+                if cmd[:3] == ["systemctl", "--user", "restart"]:
+                    split_active.add(cmd[-1])
+                if cmd[:3] == ["loginctl", "show-user", setup.os.environ.get("USER", "")]:
+                    return SimpleNamespace(returncode=0, stdout="Linger=yes\n")
+                return SimpleNamespace(returncode=0, stdout="")
+
+            with patch.object(setup, "HOME", Path(home)), patch.object(setup, "IS_MAC", False), \
+                 patch.object(setup, "run", side_effect=fake_run), patch.object(setup, "ask", return_value=True), \
+                 patch.object(setup, "CHECK_ONLY", False), patch.object(setup, "PROBLEMS", []):
+                setup.step_service()
+
+            rendered = unit_dir / "code-anywhere-guardian.service"
+            self.assertTrue(rendered.exists())
+            bootstrap_index = next(i for i, cmd in enumerate(calls) if "bootstrap-guardian.py" in " ".join(cmd))
+            stop_index = calls.index(["systemctl", "--user", "disable", "--now", "code-anywhere"])
+            target_index = calls.index(["systemctl", "--user", "enable", "--now", "code-anywhere.target"])
+            self.assertLess(bootstrap_index, stop_index)
+            self.assertLess(stop_index, target_index)
+
+
 class RenderTests(unittest.TestCase):
     def test_service_unit_has_no_placeholders(self):
-        unit = setup.render("code-anywhere.service", REPO="/r", PATH="/p")
-        self.assertNotIn("{{", unit)
-        self.assertIn("ExecStart=/r/.venv/bin/python -m src.main", unit)
-        self.assertIn("KillMode=process", unit)
+        expected = {
+            "code-anywhere-telegram-gateway.service": "src.telegram_gateway.main",
+            "code-anywhere-runtime.service": "src.runtime.main",
+            "code-anywhere-guardian.service": "src.guardian.main",
+        }
+        for template, module in expected.items():
+            unit = setup.render(template, REPO="/r", PATH="/p")
+            self.assertNotIn("{{", unit)
+            self.assertIn(f"ExecStart=/r/.venv/bin/python -m {module}", unit)
+            self.assertIn("KillMode=process", unit)
+            if module != "src.telegram_gateway.main":
+                self.assertIn("CODE_ANYWHERE_NO_BOT_TOKEN=1", unit)
+                self.assertNotIn("Requires=code-anywhere-telegram-gateway", unit)
+        target = setup.render("code-anywhere.target", REPO="/r", PATH="/p")
+        self.assertNotIn("{{", target)
+        self.assertIn("code-anywhere-guardian.service", target)
 
     def test_issue_desk_config_renders_template_completely(self):
         # issue-desk 的规则由 scripts/issue-desk-config 按平台和仓库表生成，不能留占位符

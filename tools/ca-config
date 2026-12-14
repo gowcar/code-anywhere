@@ -59,7 +59,8 @@ def restart() -> None:
     if sys.platform == "darwin":
         subprocess.run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/com.code-anywhere"])
     else:
-        subprocess.run(["systemctl", "--user", "restart", "code-anywhere"])
+        for unit in ("code-anywhere-telegram-gateway", "code-anywhere-runtime", "code-anywhere-guardian"):
+            subprocess.run(["systemctl", "--user", "restart", unit])
     port = dict((k, v) for k, v, on in entries() if on).get("BOT_PORT") or "5000"
     for _ in range(20):
         time.sleep(1)
@@ -70,7 +71,7 @@ def restart() -> None:
                 return
         except OSError:
             continue
-    print("⚠️ 服务重启后健康检查没通过，看 ~/workspace/code-anywhere/logs/code-anywhere.log")
+    print("⚠️ 服务重启后健康检查没通过，运行 ca logs 查看三进程日志")
 
 
 def main() -> None:

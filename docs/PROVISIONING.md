@@ -24,7 +24,7 @@ cd ~/workspace/code-anywhere
 | browser | 共享浏览器：Playwright MCP、Chromium、Xvfb / x11vnc、远程查看（cloudflared、websockify、noVNC，免 sudo）、技能 shared-browser。仅 Linux |
 | rules | `provision/templates/global-rules.md` 写入 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md` 的标记块，不动其他内容 |
 | gitlab | 可选：令牌存 `~/.config/gitlab-token`（600）并登录 glab；创建 `~/workspace/issue-desk`（Sonnet 5 / medium / bypass） |
-| service | Linux：systemd 用户服务 + linger；macOS：launchd。PATH 按 claude/codex/node 实际位置生成，换 node 版本后重跑即可 |
+| service | Linux：systemd 管理 Telegram Gateway / Guardian Worker / Runtime Worker 三进程并自动建立 Guardian Thread；macOS 暂沿用单进程 launchd。PATH 按 claude/codex/node 实际位置生成，换 node 版本后重跑即可 |
 | verify | 健康检查，并可往 Telegram 发一条上线消息 |
 
 ## 注意
@@ -32,5 +32,5 @@ cd ~/workspace/code-anywhere
 - **一个 bot 同一时间只能被一台机器接收**。新机器新建 bot，或先停掉旧机器服务；setup 检测到 409 冲突会提示。
 - 凭据不随仓库迁移：Claude/Codex 登录、GitLab 令牌、git SSH 公钥都在新机器上重新做。
 - 话题与目录的绑定（`.bindings.json`）不迁移：新机器路径不同，项目首次在 claude/codex 里说话后 5 分钟内自动建话题。
-- 服务由 systemd/launchd 管理，**不要**再用 `./code-anywhere.sh start`，会起第二个实例抢消息。
+- 服务由 systemd/launchd 管理，**不要**再用 `./code-anywhere.sh start`，会起第二个实例抢消息。Linux 用 `code-anywhere.target` 统一拉起三进程。
 - 全局规则以仓库模板为准：要改跨 session 规则或 issue 规则，改 `provision/templates/global-rules.md` 后重跑 `./setup --only rules`。

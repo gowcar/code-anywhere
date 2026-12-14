@@ -16,7 +16,11 @@ PORT=$(grep -E '^BOT_PORT=' "${CONFIG}" 2>/dev/null | tail -1 | cut -d= -f2 | tr
 
 restart() {
   if [ "$(uname)" = Darwin ]; then launchctl kickstart -k "gui/$(id -u)/com.code-anywhere"
-  else systemctl --user restart code-anywhere; fi
+  else
+    systemctl --user restart code-anywhere-telegram-gateway
+    systemctl --user restart code-anywhere-runtime
+    systemctl --user restart code-anywhere-guardian
+  fi
 }
 
 health() { curl -s -m 3 "http://127.0.0.1:${PORT}/health" 2>/dev/null || true; }
@@ -41,7 +45,12 @@ case "${1:-help}" in
   config)
     shift; exec "${REPO}/tools/ca-config" "$@" ;;
   logs)
-    exec tail -n 50 -f "${REPO}/logs/code-anywhere.log" ;;
+    if [ "$(uname)" = Darwin ]; then
+      exec tail -n 50 -F "${REPO}/logs/code-anywhere.log"
+    else
+      exec tail -n 50 -F "${REPO}/logs/telegram-gateway.log" \
+        "${REPO}/logs/runtime-worker.log" "${REPO}/logs/guardian-worker.log"
+    fi ;;
   restart)
     restart
     for _ in $(seq 20); do sleep 1; [ -n "$(health)" ] && { echo "✓ 已重启"; exit 0; }; done

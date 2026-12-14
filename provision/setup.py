@@ -751,40 +751,119 @@ def step_issues():
 
 def step_service():
     """常驻服务（Linux systemd 用户服务 / macOS launchd）"""
-    (REPO / "logs").mkdir(exist_ok=True)
+    if not CHECK_ONLY:
+        (REPO / "logs").mkdir(exist_ok=True)
     values = {"REPO": str(REPO), "PATH": service_path()}
     if IS_MAC:
         target = HOME / "Library" / "LaunchAgents" / "com.code-anywhere.plist"
         content = render("code-anywhere.plist", **values)
+        service_files = {target: content}
     else:
-        target = HOME / ".config" / "systemd" / "user" / "code-anywhere.service"
-        content = render("code-anywhere.service", **values)
-    current = target.read_text() if target.exists() else ""
+        unit_dir = HOME / ".config" / "systemd" / "user"
+        service_files = {
+            unit_dir / name: render(name, **values)
+            for name in (
+                "code-anywhere-telegram-gateway.service",
+                "code-anywhere-runtime.service",
+                "code-anywhere-guardian.service",
+                "code-anywhere.target",
+            )
+        }
+    current_matches = all(
+        path.exists() and path.read_text() == content
+        for path, content in service_files.items()
+    )
     head = run(["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"]).stdout.strip()
     stamp = HOME / ".local" / "share" / "code-anywhere" / "service-version"   # 服务当前跑的是哪个版本
-    if current == content:
-        ok(f"服务配置已是最新：{target}")
+    split_units = (
+        "code-anywhere-telegram-gateway",
+        "code-anywhere-runtime",
+        "code-anywhere-guardian",
+    )
+    split_states = {}
+    target_enabled = False
+    legacy_owned = False
+    legacy_active = False
+    legacy_enabled = False
+    if not IS_MAC:
+        split_states = {
+            unit: run(["systemctl", "--user", "is-active", unit]).stdout.strip()
+            for unit in split_units
+        }
+        target_enabled = run([
+            "systemctl", "--user", "is-enabled", "code-anywhere.target"
+        ]).stdout.strip() == "enabled"
+        legacy = HOME / ".config" / "systemd" / "user" / "code-anywhere.service"
+        legacy_owned = legacy.exists() and str(REPO) in legacy.read_text()
+        legacy_enabled = legacy_owned and run([
+            "systemctl", "--user", "is-enabled", "code-anywhere"
+        ]).stdout.strip() in {"enabled", "enabled-runtime"}
+        legacy_active = legacy_owned and (
+            run(["systemctl", "--user", "is-active", "code-anywhere"]).stdout.strip() == "active"
+        )
+    split_ready = (
+        not IS_MAC
+        and current_matches
+        and target_enabled
+        and all(state == "active" for state in split_states.values())
+        and not legacy_active
+        and not legacy_enabled
+    )
+    if current_matches and (IS_MAC or split_ready):
+        ok("服务配置已是最新：" + ", ".join(str(path) for path in service_files))
         running = stamp.read_text().strip() if stamp.exists() else ""
         if head and running != head and not CHECK_ONLY:   # 升级拉了新代码：重启服务才会用上
             if IS_MAC:
                 run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/com.code-anywhere"])
             else:
-                run(["systemctl", "--user", "restart", "code-anywhere"])
+                for unit in split_units:
+                    run(["systemctl", "--user", "restart", unit])
             ok(f"代码已更新（{running or '未知'} → {head}），已重启服务")
     else:
-        warn(f"服务配置{'需要更新' if current else '不存在'}：{target}")
+        reason = "服务配置需要写入或更新" if not current_matches else "三进程尚未完整接管"
+        warn(reason + "：" + ", ".join(str(path) for path in service_files))
         if not ask("写入服务配置并（重新）启动服务？"):
             return
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
         if IS_MAC:
+            for path, content in service_files.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+            target = next(iter(service_files))
             uid = os.getuid()
             run(["launchctl", "bootout", f"gui/{uid}", str(target)])
             run(["launchctl", "bootstrap", f"gui/{uid}", str(target)], capture=False)
         else:
+            # 先创建/复用 Guardian Thread。失败时不能写 unit、更不能停在线 legacy 服务；
+            # 下一次重跑仍会走同一条安全切换路径。
+            bootstrap = run([
+                str(REPO / ".venv" / "bin" / "python"),
+                str(REPO / "scripts" / "bootstrap-guardian.py"),
+            ], capture=False)
+            if bootstrap.returncode:
+                warn("Guardian Thread 创建失败；保留现有服务，未执行三进程切换")
+                return
+            for path, content in service_files.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
             run(["systemctl", "--user", "daemon-reload"])
-            run(["systemctl", "--user", "enable", "code-anywhere"])
-            run(["systemctl", "--user", "restart", "code-anywhere"], capture=False)
+            if legacy_owned:
+                run(["systemctl", "--user", "disable", "--now", "code-anywhere"])
+            enabled = run([
+                "systemctl", "--user", "enable", "--now", "code-anywhere.target"
+            ], capture=False)
+            started = []
+            for unit in split_units:
+                started.append(run(["systemctl", "--user", "restart", unit], capture=False))
+            if enabled.returncode or any(result.returncode for result in started):
+                for unit in reversed(split_units):
+                    run(["systemctl", "--user", "stop", unit])
+                run(["systemctl", "--user", "disable", "--now", "code-anywhere.target"])
+                if legacy_owned and legacy_active:
+                    run(["systemctl", "--user", "enable", "--now", "code-anywhere"])
+                elif legacy_enabled:
+                    run(["systemctl", "--user", "enable", "code-anywhere"])
+                warn("三进程启动失败；已停止新进程" + ("并恢复原服务" if legacy_active else ""))
+                return
         ok("服务已启动")
     if head and not CHECK_ONLY:
         stamp.parent.mkdir(parents=True, exist_ok=True)
@@ -798,10 +877,14 @@ def step_service():
             if ask("执行 `loginctl enable-linger`？"):
                 if run(["loginctl", "enable-linger", user]).returncode:
                     run(["sudo", "loginctl", "enable-linger", user], capture=False)
-        if run(["systemctl", "--user", "is-active", "code-anywhere"]).stdout.strip() == "active":
-            ok("服务运行中（勿再用 ./code-anywhere.sh start，会起第二个实例抢消息）")
+        states = {
+            unit: run(["systemctl", "--user", "is-active", unit]).stdout.strip()
+            for unit in split_units
+        }
+        if all(state == "active" for state in states.values()):
+            ok("Gateway / Guardian / Runtime 三进程运行中（勿再用 ./code-anywhere.sh start）")
         else:
-            warn("服务没有在运行：systemctl --user status code-anywhere 查看原因")
+            warn("服务未全部运行：" + ", ".join(f"{unit}={state or 'unknown'}" for unit, state in states.items()))
 
 
 PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL",
@@ -866,7 +949,7 @@ def step_verify():
     if env.get("BOT_TOKEN") and env.get("CHAT_ID") and ask("往 Telegram 发一条上线消息验证链路？"):
         tg(env["BOT_TOKEN"], "sendMessage", chat_id=env["CHAT_ID"],
            text=f"✅ code-anywhere 已在 {socket.gethostname()} 就绪。\n\n"
-                f"私聊里会自动出现 code-anywhere（总体协调）和 issue-desk（反馈问题）两个 Thread。想加什么能力（比如配置 issue 流程），直接在 code-anywhere 里说。\n"
+                f"私聊里会自动出现 Guardian（独立管理面）、code-anywhere（总体协调）和 issue-desk（反馈问题）。想加什么能力（比如配置 issue 流程），直接在 Guardian 里说。\n"
                 f"新项目：/new 项目名（默认 Claude，加 codex 用 Codex）。")
         ok("已发送，去 Telegram 看看")
 
@@ -894,10 +977,19 @@ def uninstall() -> None:
     else:
         # 只停这份代码装的服务：看服务文件确实在本用户目录下且指向本仓库。不能只按服务名判断——
         # 用临时 HOME 测试卸载时曾把机器上真正在跑的桥接停掉（2026-10-24）
-        unit = HOME / ".config" / "systemd" / "user" / "code-anywhere.service"
-        if unit.exists() and str(REPO) in unit.read_text():
-            run(["systemctl", "--user", "disable", "--now", "code-anywhere"])
-            unit.unlink(missing_ok=True)
+        unit_dir = HOME / ".config" / "systemd" / "user"
+        units = [unit_dir / name for name in (
+            "code-anywhere.service",
+            "code-anywhere-telegram-gateway.service",
+            "code-anywhere-runtime.service",
+            "code-anywhere-guardian.service",
+            "code-anywhere.target",
+        )]
+        owned = [unit for unit in units if unit.exists() and str(REPO) in unit.read_text()]
+        if owned:
+            for unit in owned:
+                run(["systemctl", "--user", "disable", "--now", unit.name])
+                unit.unlink(missing_ok=True)
             run(["systemctl", "--user", "daemon-reload"])
             for slot in range(1, 5):
                 run(["systemctl", "--user", "stop", f"ca-browser-{slot}"])

@@ -1,0 +1,20 @@
+[Unit]
+Description=Code Anywhere Telegram Gateway
+PartOf=code-anywhere.target
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory={{REPO}}
+ExecStart={{REPO}}/.venv/bin/python -m src.telegram_gateway.main
+KillMode=process
+Environment=PATH={{PATH}}
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=2
+StandardOutput=append:{{REPO}}/logs/telegram-gateway.log
+StandardError=append:{{REPO}}/logs/telegram-gateway.log
+
+[Install]
+WantedBy=code-anywhere.target

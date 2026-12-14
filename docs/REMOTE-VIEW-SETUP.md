@@ -59,7 +59,7 @@
 
 ## 4. 生效与验证
 
-1. 重启服务：Linux `systemctl --user restart code-anywhere`，macOS `launchctl kickstart -k gui/$(id -u)/com.code-anywhere`。
+1. 重启服务：运行 `ca restart`（Linux 会依次重启 Gateway / Runtime / Guardian；macOS 重启 launchd 主服务）。
 2. `curl -s 127.0.0.1:5000/browser/status` 里 `help_available` 应为 `true`。
 3. 实测：用 browser MCP 打开一个网页，调用 `request_browser_help("测试远程查看：打开后随便点一下页面，再点我弄好了")`，请用户在手机上点按钮；用户点完“我弄好了”后，`browser_help_status` 应为 `done`。中转机模式再确认中转机上被临时让出的端口已恢复。
 4. 打不开时按顺序查：手机能否打开 `<PUBLIC_URL>/vnc.html`；中转机上 `nc -z 127.0.0.1 16801`（隧道）；`~/.code-anywhere/novnc.log`（中转机）或桥接日志 `logs/code-anywhere.log` 里的 `[browser]` 行。
