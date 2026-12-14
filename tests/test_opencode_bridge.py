@@ -116,3 +116,14 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.bridge.input(self.thread, [SimpleNamespace(message_id=100)], None))
         self.assertEqual(self.bridge.drafts.turns, {})
         self.client.prompt.assert_not_awaited()
+
+    async def test_prompt_response_loss_keeps_the_same_durable_input_for_retry(self):
+        self.store.enqueue("msg_pending", "ses_test", {"text": "hello"})
+        self.client.prompt.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            await self.bridge.drain_inputs()
+        self.assertEqual(len(self.store.pending()), 1)
+        self.client.prompt.side_effect = None
+        await self.bridge.drain_inputs()
+        self.assertEqual(self.store.pending(), [])
+        self.assertEqual(self.client.prompt.call_args_list[0], self.client.prompt.call_args_list[1])

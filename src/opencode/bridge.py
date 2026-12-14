@@ -25,12 +25,15 @@ TERMINAL = {"session.execution.succeeded", "session.execution.failed", "session.
 
 
 class Bridge:
-    def __init__(self, bot, client: OpenCodeClient, store: Store, allowed_users: set[int]):
+    def __init__(self, bot, client: OpenCodeClient, store: Store, allowed_users: set[int], *, public_url="", internal_url=""):
         self.bot, self.client, self.store = bot, client, store
         self.allowed_users = allowed_users
         self.drafts = PrivateDrafts()
         self.ready = asyncio.Event()
         self.task = None
+        self.outbox_task = None
+        self.input_lock = asyncio.Lock()
+        self.public_url, self.internal_url = public_url, internal_url
         self.locks = defaultdict(asyncio.Lock)
         self.buffers = {}
         self.menu_options = {}
@@ -44,6 +47,7 @@ class Bridge:
     async def start(self):
         await self.client.__aenter__()
         self.task = asyncio.create_task(self.run(), name="ca:opencode-events")
+        self.outbox_task = asyncio.create_task(self.retry_inputs(), name="ca:opencode-outbox")
         for key, messages in self.store.albums().items():
             chat_id, topic_id, _ = key.split(":", 2)
             thread = self.store.get(int(chat_id), int(topic_id))
@@ -51,7 +55,7 @@ class Bridge:
                 self.schedule_album(thread, key, None)
 
     async def close(self):
-        tasks = [self.task, *self.albums.values()]
+        tasks = [self.task, self.outbox_task, *self.albums.values()]
         for task in tasks:
             if task:
                 task.cancel()
@@ -154,10 +158,24 @@ class Bridge:
                 delay = min(delay * 2, 30)
 
     async def drain_inputs(self):
-        for item in self.store.pending():
-            payload = json.loads(item["payload"])
-            await self.client.prompt(item["session_id"], payload["text"], item["id"], files=payload.get("files"))
-            self.store.accept(item["id"])
+        async with self.input_lock:
+            for item in self.store.pending():
+                payload = json.loads(item["payload"])
+                await self.client.prompt(item["session_id"], payload["text"], item["id"], files=payload.get("files"))
+                self.store.accept(item["id"])
+
+    async def retry_inputs(self):
+        delay = 2
+        while True:
+            await asyncio.sleep(delay)
+            if not self.ready.is_set():
+                continue
+            try:
+                await self.drain_inputs()
+                delay = 2
+            except Exception as exc:
+                log.warning("OpenCode input outbox retained (%s)", type(exc).__name__)
+                delay = min(delay * 2, 30)
 
     async def event(self, event):
         kind, data = event["type"], event.get("data", {})
@@ -287,7 +305,12 @@ class Bridge:
                     await self.send(thread, "设置 OpenCode 会话权限：", reply_markup=InlineKeyboardMarkup(rows))
                 elif command in {"/status", "/sessions"}:
                     info = await self.client.session(thread["session_id"])
-                    await self.send(thread, f"OpenCode {info['id']}\n状态：{'已连接' if self.ready.is_set() else '重连中'}\n内网：http://codeanywhere.buddy.shopee.io\n外网：https://work-ca.sxf.im")
+                    text = f"OpenCode {info['id']}\n状态：{'已连接' if self.ready.is_set() else '重连中'}"
+                    if self.internal_url:
+                        text += f"\n内网：{self.internal_url}"
+                    if self.public_url:
+                        text += f"\n外网：{self.public_url}"
+                    await self.send(thread, text)
                 elif command:
                     await self.send(thread, "OpenCode 通道支持 /model、/permissions、/status、/abort；其他设置可在同一会话的 Web/CLI 操作。")
                 elif text and await self.forms.text(thread, text):
@@ -304,16 +327,18 @@ class Bridge:
 
     async def stop(self, thread):
         await self.drafts.pause(thread["topic_id"])
-        # Clear durable pending input as well as the server's queued inbox.
-        for item in self.store.pending():
-            if item["session_id"] == thread["session_id"]:
-                self.store.accept(item["id"])
         async with self.locks[thread["session_id"]]:
-            inbox = await self.client.request("GET", f"/api/session/{thread['session_id']}/inbox")
-            for item in inbox.get("data", []) if isinstance(inbox, dict) else inbox:
-                if item["type"] == "user":
-                    await self.client.request("DELETE", f"/api/session/{thread['session_id']}/inbox/{item['id']}")
-            await self.client.interrupt(thread["session_id"])
+            async with self.input_lock:
+                # Serialize cancellation against retries so Stop cannot race a
+                # saved prompt being sent immediately after interruption.
+                for item in self.store.pending():
+                    if item["session_id"] == thread["session_id"]:
+                        self.store.accept(item["id"])
+                inbox = await self.client.request("GET", f"/api/session/{thread['session_id']}/inbox")
+                for item in inbox.get("data", []) if isinstance(inbox, dict) else inbox:
+                    if item["type"] == "user":
+                        await self.client.request("DELETE", f"/api/session/{thread['session_id']}/inbox/{item['id']}")
+                await self.client.interrupt(thread["session_id"])
 
     async def input(self, thread, messages, context):
         from src.bot import _download_attachment
