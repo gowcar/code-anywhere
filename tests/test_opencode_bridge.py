@@ -3,6 +3,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+import aiohttp
 from unittest.mock import AsyncMock, patch
 
 from telegram.ext import ApplicationHandlerStop
@@ -127,3 +128,19 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         await self.bridge.drain_inputs()
         self.assertEqual(self.store.pending(), [])
         self.assertEqual(self.client.prompt.call_args_list[0], self.client.prompt.call_args_list[1])
+
+    async def test_offline_input_is_saved_and_confirmed_without_a_stuck_draft(self):
+        message = SimpleNamespace(message_id=101, text="hello", caption=None,
+                                  reply_to_message=None, effective_attachment=None)
+        self.assertTrue(await self.bridge.input(self.thread, [message], None))
+        self.assertEqual(len(self.store.pending()), 1)
+        self.client.prompt.assert_not_awaited()
+        self.assertEqual(self.bridge.drafts.turns, {})
+        self.assertIn("消息已保存", self.bot.send_message.call_args.kwargs["text"])
+
+    async def test_stop_during_outage_reports_unconfirmed_remote_cancellation(self):
+        self.store.enqueue("msg_pending", "ses_test", {"text": "hello"})
+        self.client.request.side_effect = aiohttp.ClientConnectionError()
+        await self.bridge.stop(self.thread)
+        self.assertEqual(self.store.pending(), [])
+        self.assertIn("远端停止尚未确认", self.bot.send_message.call_args.kwargs["text"])

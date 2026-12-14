@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
+import aiohttp
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import ApplicationHandlerStop, TypeHandler
@@ -16,7 +17,7 @@ from src import renderer
 from src.image_delivery import send_linked_attachments
 from src.telegram_ui import PrivateDrafts
 
-from .client import OpenCodeClient
+from .client import OpenCodeClient, OpenCodeError
 from .store import Store, input_id
 from .forms import Forms
 
@@ -304,13 +305,16 @@ class Bridge:
                             for label, value in [("只读", "read-only"), ("项目读写，命令需确认", "workspace"), ("全部允许", "full")]]
                     await self.send(thread, "设置 OpenCode 会话权限：", reply_markup=InlineKeyboardMarkup(rows))
                 elif command in {"/status", "/sessions"}:
-                    info = await self.client.session(thread["session_id"])
-                    text = f"OpenCode {info['id']}\n状态：{'已连接' if self.ready.is_set() else '重连中'}"
-                    if self.internal_url:
-                        text += f"\n内网：{self.internal_url}"
-                    if self.public_url:
-                        text += f"\n外网：{self.public_url}"
-                    await self.send(thread, text)
+                    if not self.ready.is_set():
+                        await self.send(thread, "OpenCode 事件连接正在恢复；已保存的输入会自动重试。")
+                    else:
+                        info = await self.client.session(thread["session_id"])
+                        text = f"OpenCode {info['id']}\n状态：已连接"
+                        if self.internal_url:
+                            text += f"\n内网：{self.internal_url}"
+                        if self.public_url:
+                            text += f"\n外网：{self.public_url}"
+                        await self.send(thread, text)
                 elif command:
                     await self.send(thread, "OpenCode 通道支持 /model、/permissions、/status、/abort；其他设置可在同一会话的 Web/CLI 操作。")
                 elif text and await self.forms.text(thread, text):
@@ -334,11 +338,14 @@ class Bridge:
                 for item in self.store.pending():
                     if item["session_id"] == thread["session_id"]:
                         self.store.accept(item["id"])
-                inbox = await self.client.request("GET", f"/api/session/{thread['session_id']}/inbox")
-                for item in inbox.get("data", []) if isinstance(inbox, dict) else inbox:
-                    if item["type"] == "user":
-                        await self.client.request("DELETE", f"/api/session/{thread['session_id']}/inbox/{item['id']}")
-                await self.client.interrupt(thread["session_id"])
+                try:
+                    inbox = await self.client.request("GET", f"/api/session/{thread['session_id']}/inbox")
+                    for item in inbox.get("data", []) if isinstance(inbox, dict) else inbox:
+                        if item["type"] == "user":
+                            await self.client.request("DELETE", f"/api/session/{thread['session_id']}/inbox/{item['id']}")
+                    await self.client.interrupt(thread["session_id"])
+                except (aiohttp.ClientError, TimeoutError, OpenCodeError):
+                    await self.send(thread, "本地排队消息已取消；远端停止尚未确认，连接恢复后可用 /status 检查。")
 
     async def input(self, thread, messages, context):
         from src.bot import _download_attachment
@@ -370,10 +377,13 @@ class Bridge:
         if not text and not files:
             return True
         self.store.enqueue(key, thread["session_id"], {"text": text, "files": files})
-        self.drafts.begin(self.bot, thread["chat_id"], thread["topic_id"])
         if self.ready.is_set():
+            self.drafts.begin(self.bot, thread["chat_id"], thread["topic_id"])
             async with self.locks[thread["session_id"]]:
                 await self.drain_inputs()
+        else:
+            await self.drafts.pause(thread["topic_id"])
+            await self.send(thread, "OpenCode 暂时离线，消息已保存；恢复后会自动继续。")
         return True
 
     async def collect_album(self, thread, message, context):
