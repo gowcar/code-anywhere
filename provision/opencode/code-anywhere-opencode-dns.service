@@ -1,0 +1,10 @@
+[Unit]
+Description=Finish the authorized applicant stages of the OpenCode DNS ticket
+
+[Service]
+Type=oneshot
+WorkingDirectory=@PROJECT_ROOT@
+Environment=PATH=@PATH@
+ExecStart=@PYTHON@ @PROJECT_ROOT@/scripts/opencode-complete-dns.py --report @REPORT@
+TimeoutStartSec=10min
+UMask=0077

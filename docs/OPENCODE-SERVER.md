@@ -1,0 +1,177 @@
+# OpenCode Server deployment
+
+Code Anywhere integrates the upstream OpenCode engine; it is an independent
+project and is not affiliated with the OpenCode team.
+
+This first deployment serves one work user, with an opt-in Telegram Topic.
+Existing Claude/Codex Topics and the independent Guardian remain available.
+OpenCode owns sessions, tools, provider credentials, model selection, and WebUI.
+Code Anywhere owns the durable Topic binding, input outbox, Telegram delivery
+receipts, and the Gateway channel adapter.
+
+## Current entrances
+
+| Entrance | Address | State |
+| --- | --- | --- |
+| External Web/CLI | `https://work-ca.sxf.im` | Live; valid TLS; authenticated; browser and CLI tested |
+| Internal Web/CLI | `https://codeanywhere.buddy.shopee.io` | Private A exists; HTTPS awaits security approval of ACME delegation, SWP-13011341 |
+| Telegram | `Work Code Anywhere · OpenCode` | Topic 28286, live |
+| Engine API | `http://127.0.0.1:4096/api` | Loopback only |
+
+The active pilot session is `ses_work_ca_20261214`. Web, CLI, and Telegram use
+this same session. Open Web Home and select **Work Code Anywhere**; the browser
+session route is `/server/aHR0cHM6Ly93b3JrLWNhLnN4Zi5pbQ/session/ses_work_ca_20261214`.
+
+Web login: choose **Use password**, enter the server address and the protected
+server password. No model-provider token belongs in this form. Native CLI:
+
+```sh
+opencode --server https://work-ca.sxf.im --session ses_work_ca_20261214
+```
+
+The native CLI accepts `OPENCODE_SERVER_PASSWORD` for authentication. The password
+file is `~/.local/share/code-anywhere/opencode/work/password` (0600). Do not paste
+provider keys, config API responses, or model API responses into logs: upstream
+configuration/model objects can include resolved provider credentials.
+
+Telegram commands in this Topic: `/model`, `/permissions`, `/status`, `/abort`.
+Model/effort changes update the native session, so Web/CLI see the same setting.
+Other CLI-specific commands remain available in the native clients.
+
+## Topology and failure boundaries
+
+```text
+internal DNS private A -> myserver 10.71.1.34 -> private HTTPS -> loopback 4096
+external DNS A -> HK Caddy 149.104.29.42 -> WireGuard 10.88.0.4:19452 -> 4096
+Telegram Gateway -> compatibility Runtime + opt-in OpenCode adapter -> 4096
+                 -> independent Guardian (native CLI, separate process/state)
+```
+
+External DNS is DNS-only at Cloudflare; TLS terminates on the existing HK proxy.
+It forwards WebUI, API, SSE, and WebSocket traffic to the same engine on myserver.
+There is no second OpenCode/session database on HK. Provider credentials and
+OpenCode session content remain in the per-user runtime directory.
+
+The private domain remains a private A pointing to myserver. Its public ACME
+challenge CNAME delegates only certificate validation to
+`_acme-challenge.work-ca-internal.sxf.im`, where Caddy can manage TXT using the
+existing Cloudflare credential. No public application A is requested for the
+private domain. Private keys are generated locally; CertMS wildcard private
+keys are not exported. DNS/SWP approval is retained, never bypassed.
+
+`scripts/opencode-wait-dns.py` gates private HTTPS startup on the approved public
+CNAME. After issuance, `scripts/opencode-check-internal.py` verifies normal CA
+trust, hostname, WebUI, and the shared session before sending one notification
+through Gateway to Guardian. Gateway notification failure cannot stop ingress.
+The user timer `code-anywhere-opencode-dns.timer` checks the fixed ticket every
+five minutes. It can finish only this applicant's exposed SRE/Applicant stages
+after security review, validating the exact CNAME and identity before each
+approval. It never approves Security Approval, changes the request, or switches
+identity. It stops its timer once the delegated DNS record is visible. If SMC
+expires before those stages complete, run `smc login` with the same identity.
+
+## Install/reconfigure the runtime
+
+Pinned OpenCode: **2.5.1**, official Linux x86_64 archive SHA-256:
+`44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def`.
+This is the v2 package/API (`@opencode/cli`, `/api/*`), not the retired v1 API.
+
+```sh
+.venv/bin/python scripts/setup-opencode.py \
+  --workspace /path/to/work-project \
+  --base-url https://your-provider.example/v1 \
+  --model gpt-6.1-sol --api-key-env YOUR_PROVIDER_KEY --start
+```
+
+Initial setup reads the named environment variable; existing credentials and
+provider configuration are preserved on reruns. The unit candidate is validated
+before replacement. `--start` enables/restarts only the independent OpenCode unit.
+The unit retains the install shell's tool PATH so Node/npm/uv/SMC remain usable.
+Deployment paths currently cannot contain whitespace, quotes, or percent signs.
+
+Runtime state: `~/.local/share/code-anywhere/opencode/work/`, mode 0700, with
+separate config/data/state/cache directories. The SQLite native database is
+`data/opencode/opencode.db`. The service is `code-anywhere-opencode-work.service`.
+Its cgroup owns its tools; restarting Gateway/Runtime/Guardian does not stop it.
+This single-user profile is not an adversarial multi-user OS sandbox.
+
+To enable the adapter, install a Runtime user-unit drop-in with:
+
+```ini
+[Service]
+Environment=CODE_ANYWHERE_OPENCODE_URL=http://127.0.0.1:4096
+Environment=CODE_ANYWHERE_OPENCODE_PASSWORD_FILE=/absolute/path/to/password
+Environment=CODE_ANYWHERE_OPENCODE_STATE=/absolute/path/to/opencode-work.sqlite3
+Environment=CODE_ANYWHERE_OPENCODE_PUBLIC_URL=https://your-external-domain
+Environment=CODE_ANYWHERE_OPENCODE_INTERNAL_URL=https://your-private-domain
+```
+
+Restart only Runtime after adding the drop-in. Guardian does not load this adapter.
+Bindings are explicit rows in the control database (`src/opencode/store.py`);
+only bound Topics are intercepted. Create a native session at the intended
+directory and bind its ID to a newly created Topic. Do not bind an existing
+Guardian/CLI Topic or silently migrate its history. `Store.bind` refuses an
+existing binding or duplicate session ID.
+
+Ingress profile files are in `provision/opencode/`. `myserver.conf` is included
+inside OpenResty's `http` block, with `opencode-proxy.inc`. `work-ca.caddy` is
+imported by HK Caddy. `internal.caddy` and the systemd template install private
+HTTPS on myserver, using Caddy **2.11.9** plus `dns.providers.cloudflare`.
+The custom binary SHA-256 is
+`a0f60a78aee2630708dafb10f724505a0b49f4c1a1125713643303263784a9fa`.
+Its service runs as the runtime user with only `CAP_NET_BIND_SERVICE`; secret
+environment and state stay outside Git. Validate both proxies before reload.
+
+## Delivery/recovery behavior
+
+- Subscribe to real `session.text.delta`; never fabricate streaming by splitting
+  a completed answer. Reasoning/tool input is excluded from Telegram drafts.
+- Reuse the shared Thinking/draft lifecycle, pause before final sends, and keep
+  completed text/files persistent. Native Stop cancels queued and running input.
+- Telegram inputs have deterministic upstream message IDs. Outbox and album file
+  IDs are persisted before ACK; response loss/restarts retry the same IDs.
+- The upstream SSE feed is volatile and does not replay `Last-Event-ID`.
+  Reconnect subscribes first, then reconciles paginated completed HTTP history.
+  Native text ordinals count text fragments independently of reasoning/tool parts.
+- Durable receipts suppress ordinary restart/reconnect replays. Telegram has no
+  client idempotency key for `sendMessage`: a crash after remote acceptance but
+  before receipt commit can still duplicate that one outbound message.
+- Permissions and questions remain native pending requests. Reconnect restores
+  their buttons; stale choices cannot answer a later question.
+- Engine failure leaves Guardian and compatibility Topics available. Saved
+  OpenCode inputs resume when the engine returns; cancellation uncertainty is
+  reported explicitly during an outage.
+
+## Operations, backup, rollback
+
+```sh
+systemctl --user status code-anywhere-opencode-work code-anywhere-runtime
+systemctl status code-anywhere-opencode-internal
+journalctl --user -u code-anywhere-opencode-work -n 40 --no-pager
+tail -40 logs/runtime-worker.log
+```
+
+Native logs are inside the private runtime directory at `data/opencode/log/`.
+Do not dump the secret environment or full configuration/model API responses.
+
+At idle, snapshot both SQLite databases and all configured workspaces:
+
+```sh
+.venv/bin/python scripts/backup-opencode.py --workspace /path/to/work-project
+```
+
+Backups include secrets and stay in a protected directory. SQLite online backup
+and `integrity_check` protect the database snapshot; idle is required for the
+workspace file copy. Restore with the engine/adapter stopped: `native-data/` to
+`data/opencode/`, native DB to `data/opencode/opencode.db`, control DB to its configured path, config/env/password
+to the runtime root, and workspaces to their original paths. Preserve 0600/0700.
+Never overwrite a running SQLite DB or copy only its live `.db` without WAL.
+
+To disable the pilot, remove its Runtime drop-in and restart only Runtime, then
+stop OpenCode and the private HTTPS unit if desired. Existing native sessions,
+workspace, and control DB remain on disk. HK's dedicated Caddy import/site can be
+removed and validated/reloaded independently. Guardian/Gateway stay operational.
+Restore or deletion of user data requires its own authorization.
+
+Acceptance evidence and outstanding platform approval are recorded in the local
+Project Context, `recon/wiki/opencode-delivery-20261214.md`.

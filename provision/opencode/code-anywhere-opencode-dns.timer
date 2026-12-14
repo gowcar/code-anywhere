@@ -1,0 +1,10 @@
+[Unit]
+Description=Resume OpenCode private HTTPS after platform security approval
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+Unit=code-anywhere-opencode-dns.service
+
+[Install]
+WantedBy=timers.target

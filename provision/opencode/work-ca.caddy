@@ -1,0 +1,21 @@
+work-ca.sxf.im {
+    tls {
+        dns cloudflare {env.CF_API_TOKEN}
+    }
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        -Server
+    }
+    request_body {
+        max_size 64MiB
+    }
+    reverse_proxy 10.88.0.4:19452 {
+        flush_interval -1
+        transport http {
+            read_timeout 3600s
+            write_timeout 3600s
+        }
+    }
+}
