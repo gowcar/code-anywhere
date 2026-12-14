@@ -38,6 +38,9 @@ class OpenCodeClient:
             self.http = aiohttp.ClientSession(
                 headers={"Authorization": "Basic " + base64.b64encode(("opencode:" + self.password).encode()).decode()},
                 timeout=aiohttp.ClientTimeout(total=30),
+                # Tool/public events can exceed aiohttp's default 128 KiB line
+                # limit. The SSE decoder enforces its own 8 MiB frame budget.
+                read_bufsize=8 * 1024 * 1024,
             )
         return self
 

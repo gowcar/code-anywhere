@@ -24,6 +24,9 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         async def events(request):
             response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
             await response.prepare(request)
+            if getattr(self, "large_event", False):
+                await response.write(("data: " + json.dumps({"type": "session.text.delta", "data": {"delta": "x" * 200_000}}) + "\n\n").encode())
+                return response
             wire = ': heartbeat\r\ndata: {"type":"session.text.delta",\r\ndata: "data":{"delta":"你好"}}\r\n\r\n'.encode()
             # Split inside multi-byte characters and CRLF terminators.
             for byte in wire:
@@ -76,6 +79,12 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             await self.client.info()
         self.assertEqual(caught.exception.status, 401)
         self.assertNotIn("secret", str(caught.exception))
+
+    async def test_sse_accepts_events_larger_than_default_http_line_buffer(self):
+        self.large_event = True
+        async with self.client.events() as stream:
+            events = [event async for event in stream]
+        self.assertEqual(len(events[0]["data"]["delta"]), 200_000)
 
 
 class StoreTests(unittest.TestCase):
