@@ -1,0 +1,95 @@
+import asyncio
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from telegram.ext import ApplicationHandlerStop
+
+from src.opencode.bridge import Bridge
+from src.opencode.store import Store
+
+
+class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.temp.name) / "control.sqlite3")
+        self.store.bind(42, 7, "ses_test", self.temp.name)
+        self.thread = self.store.get(42, 7)
+        self.bot = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(message_id=9)),
+                                   send_message_draft=AsyncMock())
+        self.client = SimpleNamespace(request=AsyncMock(return_value={"data": []}),
+                                      prompt=AsyncMock(), interrupt=AsyncMock(),
+                                      session=AsyncMock(return_value={"time": {}, "model": {"id": "gpt", "providerID": "yard"}}))
+        self.bridge = Bridge(self.bot, self.client, self.store, {100})
+        self.files = patch("src.opencode.bridge.send_linked_attachments", new=AsyncMock())
+        self.files.start()
+
+    async def asyncTearDown(self):
+        await self.bridge.drafts.close()
+        self.store.close()
+        self.temp.cleanup()
+        self.files.stop()
+
+    async def event(self, kind, **data):
+        await self.bridge.event({"id": "evt_" + kind, "type": kind, "data": {"sessionID": "ses_test", **data}})
+        await asyncio.sleep(0)
+
+    async def test_only_public_text_streams_and_final_persists_once(self):
+        await self.event("session.execution.started")
+        await self.event("session.reasoning.delta", delta="private reasoning")
+        await self.event("session.text.delta", assistantMessageID="msg_answer", ordinal=0, delta="你好")
+        self.assertEqual(self.bridge.drafts.turns[7].text, "你好")
+        await self.event("session.text.ended", assistantMessageID="msg_answer", ordinal=0, text="你好世界")
+        await self.event("session.text.ended", assistantMessageID="msg_answer", ordinal=0, text="你好世界")
+        await self.event("session.execution.succeeded")
+        self.assertEqual(self.bot.send_message.await_count, 1)
+        self.assertEqual(self.bot.send_message.call_args.kwargs["text"], "你好世界")
+        self.assertNotIn(7, self.bridge.drafts.turns)
+        self.assertEqual(self.bridge.buffers, {})
+
+    async def test_foreign_session_cannot_reach_bound_topic(self):
+        await self.bridge.event({"type": "session.text.delta", "data": {"sessionID": "ses_other", "delta": "secret"}})
+        self.bot.send_message.assert_not_awaited()
+        self.assertEqual(self.bridge.drafts.turns, {})
+
+    async def test_reconnect_reconciles_offline_reply_without_duplicate(self):
+        async def history(sid):
+            yield {"id": "msg_answer", "type": "assistant", "time": {"completed": 1},
+                   "content": [{"type": "reasoning", "text": "secret"}, {"type": "text", "text": "completed offline"}]}
+        self.client.messages = history
+        await self.bridge.reconcile(self.thread)
+        await self.bridge.reconcile(self.thread)
+        await self.event("session.text.ended", assistantMessageID="msg_answer", ordinal=1, text="completed offline")
+        self.assertEqual(self.bot.send_message.await_count, 1)
+        self.assertEqual(self.bot.send_message.call_args.kwargs["text"], "completed offline")
+
+    async def test_stop_cancels_pending_and_queued_inputs_without_resuming(self):
+        self.store.enqueue("msg_local", "ses_test", {"text": "do work"})
+        self.client.request.return_value = {"data": [{"type": "user", "id": "msg_queued"}]}
+        await self.bridge.stop(self.thread)
+        self.assertEqual(self.store.pending(), [])
+        self.client.request.assert_any_await("DELETE", "/api/session/ses_test/inbox/msg_queued")
+        self.client.interrupt.assert_awaited_once_with("ses_test")
+
+    async def test_permission_buttons_reply_with_v2_decision(self):
+        await self.event("permission.asked", id="per_test", action="shell", resources=["pwd"])
+        data = self.bot.send_message.call_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data
+        query = SimpleNamespace(data=data, answer=AsyncMock(), edit_message_text=AsyncMock())
+        await self.bridge.callback(self.thread, query)
+        self.client.request.assert_awaited_with("POST", "/api/session/ses_test/permission/per_test/reply", body={"decision": "once"})
+
+    async def test_unauthorized_user_cannot_submit_input(self):
+        update = SimpleNamespace(effective_message=SimpleNamespace(message_thread_id=7),
+                                 effective_chat=SimpleNamespace(id=42), effective_user=SimpleNamespace(id=999),
+                                 api_kwargs={})
+        with self.assertRaises(ApplicationHandlerStop):
+            await self.bridge.handle_update(update, None)
+        self.client.prompt.assert_not_awaited()
+
+    async def test_model_variant_is_persisted_on_the_same_session(self):
+        query = SimpleNamespace(data="oc:effort:high", answer=AsyncMock(), edit_message_text=AsyncMock())
+        await self.bridge.callback(self.thread, query)
+        self.client.request.assert_awaited_with("POST", "/api/session/ses_test/model",
+                                              body={"model": {"id": "gpt", "providerID": "yard", "variant": "high"}})

@@ -1,0 +1,371 @@
+"""Opt-in Telegram Threads backed by one independently managed OpenCode server."""
+from __future__ import annotations
+
+import asyncio
+from collections import defaultdict
+import contextlib
+import hashlib
+import json
+import logging
+from pathlib import Path
+import time
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import ApplicationHandlerStop, TypeHandler
+from telegram.error import BadRequest
+
+from src import renderer
+from src.image_delivery import send_linked_attachments
+from src.telegram_ui import PrivateDrafts
+
+from .client import OpenCodeClient
+from .store import Store, input_id
+
+log = logging.getLogger("code-anywhere.opencode")
+TERMINAL = {"session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"}
+
+
+class Bridge:
+    def __init__(self, bot, client: OpenCodeClient, store: Store, allowed_users: set[int]):
+        self.bot, self.client, self.store = bot, client, store
+        self.allowed_users = allowed_users
+        self.drafts = PrivateDrafts()
+        self.ready = asyncio.Event()
+        self.task = None
+        self.locks = defaultdict(asyncio.Lock)
+        self.buffers = {}
+        self.menu_options = {}
+        self.albums = {}
+
+    def install(self, app):
+        # Only durable opt-in bindings are intercepted; Guardian never loads this.
+        app.add_handler(TypeHandler(Update, self.handle_update), group=-2)
+
+    async def start(self):
+        await self.client.__aenter__()
+        self.task = asyncio.create_task(self.run(), name="ca:opencode-events")
+
+    async def close(self):
+        tasks = [self.task, *self.albums.values()]
+        for task in tasks:
+            if task:
+                task.cancel()
+        await asyncio.gather(*(t for t in tasks if t), return_exceptions=True)
+        await self.drafts.close()
+        await self.client.__aexit__()
+        self.store.close()
+
+    def thread_for_session(self, session_id):
+        return next((t for t in self.store.threads() if t["session_id"] == session_id), None)
+
+    async def send(self, thread, text, **kwargs):
+        return await self.bot.send_message(chat_id=thread["chat_id"],
+                                           message_thread_id=thread["topic_id"], text=text, **kwargs)
+
+    async def text(self, thread, text, key):
+        for index, (rendered, plain) in enumerate(renderer.split_message(text)):
+            part_key = f"{key}:{index}"
+            if self.store.sent(part_key):
+                continue
+            try:
+                message = await self.send(thread, rendered, parse_mode="HTML")
+            except BadRequest as exc:
+                if "parse" not in str(exc).lower():
+                    raise
+                message = await self.send(thread, plain)
+            self.store.mark(part_key, message.message_id)
+        if not self.store.sent(key + ":files"):
+            await send_linked_attachments(self.bot, text, thread["directory"],
+                                          thread["chat_id"], thread["topic_id"])
+            self.store.mark(key + ":files")
+
+    async def flush_text(self, thread, message_id, ordinal, text):
+        key = f"{thread['session_id']}:{message_id}:text:{ordinal}"
+        await self.drafts.pause(thread["topic_id"])
+        if text.strip():
+            await self.text(thread, text, key)
+        self.buffers.pop((thread["session_id"], message_id, ordinal), None)
+
+    async def reconcile(self, thread):
+        # Subscribe first, then reconcile. Durable receipts remove overlap between
+        # HTTP history and queued live events, including text completed offline.
+        async for message in self.client.messages(thread["session_id"]):
+            if message["type"] == "user":
+                if not self.store.is_own_input(message["id"]):
+                    await self.text(thread, "👤 " + message.get("text", ""),
+                                     f"{thread['session_id']}:{message['id']}:user")
+            elif message["type"] == "assistant":
+                # Running text is a snapshot, not a delta; keep it in previews.
+                completed = bool(message.get("time", {}).get("completed"))
+                for ordinal, part in enumerate(message.get("content", [])):
+                    if part["type"] != "text":
+                        continue
+                    if completed:
+                        await self.flush_text(thread, message["id"], ordinal, part["text"])
+                    else:
+                        self.buffers[(thread["session_id"], message["id"], ordinal)] = part["text"]
+        info = await self.client.session(thread["session_id"])
+        times = info.get("time", {})
+        if times.get("busy", 0) > times.get("idle", 0):
+            self.drafts.begin(self.bot, thread["chat_id"], thread["topic_id"])
+            partials = [text for (sid, _, _), text in self.buffers.items() if sid == thread["session_id"]]
+            if partials:
+                self.drafts.replace(thread["topic_id"], partials[-1])
+        await self.pending_permissions(thread)
+
+    async def run(self):
+        delay = 1
+        while True:
+            try:
+                async with self.client.events() as stream:
+                    async for event in stream:
+                        if event["type"] == "server.connected":
+                            for thread in self.store.threads():
+                                async with self.locks[thread["session_id"]]:
+                                    await self.reconcile(thread)
+                            await self.drain_inputs()
+                            self.ready.set()
+                            delay = 1
+                            log.info("OpenCode events connected; threads=%s", len(self.store.threads()))
+                        else:
+                            await self.event(event)
+                raise ConnectionError("OpenCode event stream closed")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.ready.clear()
+                await self.drafts.close()
+                # Never log HTTP response/model/config bodies or credentials.
+                log.warning("OpenCode stream disconnected (%s); retry in %ss", type(exc).__name__, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30)
+
+    async def drain_inputs(self):
+        for item in self.store.pending():
+            payload = json.loads(item["payload"])
+            await self.client.prompt(item["session_id"], payload["text"], item["id"], files=payload.get("files"))
+            self.store.accept(item["id"])
+
+    async def event(self, event):
+        kind, data = event["type"], event.get("data", {})
+        thread = self.thread_for_session(data.get("sessionID"))
+        if not thread:
+            return
+        sid, tid = thread["session_id"], thread["topic_id"]
+        async with self.locks[sid]:
+            if kind == "session.execution.started":
+                self.drafts.begin(self.bot, thread["chat_id"], tid)
+            elif kind == "session.text.started":
+                self.drafts.begin(self.bot, thread["chat_id"], tid)
+                self.drafts.replace(tid, "")
+            elif kind == "session.text.delta":
+                key = (sid, data["assistantMessageID"], data["ordinal"])
+                self.buffers[key] = self.buffers.get(key, "") + data["delta"]
+                self.drafts.begin(self.bot, thread["chat_id"], tid)
+                self.drafts.append(tid, data["delta"])
+            elif kind == "session.text.ended":
+                await self.flush_text(thread, data["assistantMessageID"], data["ordinal"], data["text"])
+                self.drafts.begin(self.bot, thread["chat_id"], tid)
+            elif kind == "session.inbox.delivered":
+                if not self.store.is_own_input(data["inboxID"]):
+                    message = (await self.client.request("GET", f"/api/session/{sid}/message/{data['inboxID']}"))["data"]
+                    await self.text(thread, "👤 " + message.get("text", ""), f"{sid}:{message['id']}:user")
+            elif kind == "permission.asked":
+                await self.offer_permission(thread, data)
+            elif kind in TERMINAL:
+                await self.drafts.pause(tid)
+                # Preserve public partial output on cancellation; reasoning/tool
+                # input events never reach text buffers or previews.
+                for key, text in list(self.buffers.items()):
+                    if key[0] == sid:
+                        await self.flush_text(thread, key[1], key[2], text)
+                if kind != "session.execution.succeeded":
+                    text = "已停止。" if kind.endswith("interrupted") else "OpenCode 执行失败，请检查 /status 或服务日志。"
+                    await self.text(thread, text, f"{sid}:{event['id']}:terminal")
+            elif kind == "session.tool.called":
+                await renderer.send_ephemeral(self.bot, thread["chat_id"], "⚙️ OpenCode 正在调用工具",
+                                               message_thread_id=tid)
+
+    async def pending_permissions(self, thread):
+        result = await self.client.request("GET", f"/api/session/{thread['session_id']}/permission")
+        for item in result.get("data", []) if isinstance(result, dict) else result:
+            await self.offer_permission(thread, item)
+
+    async def offer_permission(self, thread, data):
+        # A short local callback handle keeps Telegram's callback_data <=64 bytes.
+        key = "p" + hashlib.sha256(data["id"].encode()).hexdigest()[:12]
+        self.menu_options[key] = (thread["session_id"], data["id"])
+        receipt = f"permission:{data['id']}"
+        if self.store.sent(receipt):
+            return
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton("允许一次", callback_data=f"oc:{key}:once"),
+            InlineKeyboardButton("拒绝", callback_data=f"oc:{key}:reject"),
+        ]])
+        message = await self.send(thread, f"OpenCode 请求权限：{data['action']}\n" + "\n".join(data.get("resources", []))[:2500],
+                                  reply_markup=keyboard)
+        self.store.mark(receipt, message.message_id)
+
+    async def models(self, thread, query=None):
+        result = await self.client.request("GET", "/api/model", params={"location[directory]": thread["directory"]})
+        models = result.get("data", [])
+        session = await self.client.session(thread["session_id"])
+        current = session.get("model", {})
+        rows = []
+        for model in models:
+            if model["providerID"] != current.get("providerID"):
+                continue
+            token = "m" + hashlib.sha256(f"{model['providerID']}/{model['id']}".encode()).hexdigest()[:12]
+            self.menu_options[token] = {"id": model["id"], "providerID": model["providerID"]}
+            rows.append([InlineKeyboardButton(model.get("name", model["id"]), callback_data=f"oc:{token}:model")])
+        for variant in ["low", "medium", "high"]:
+            rows.append([InlineKeyboardButton(f"Effort: {variant}", callback_data=f"oc:effort:{variant}")])
+        text = f"OpenCode 模型：{current.get('providerID', '')}/{current.get('id', '')}\nEffort：{current.get('variant', '默认')}"
+        await self.send(thread, text, reply_markup=InlineKeyboardMarkup(rows[:40]))
+
+    async def handle_update(self, update, context):
+        message = update.effective_message
+        stopped = (update.api_kwargs or {}).get("stopped_message_generation")
+        chat = update.effective_chat
+        tid = message.message_thread_id if message else None
+        if stopped:
+            chat_id = stopped.get("chat", {}).get("id")
+            tid = stopped.get("message_thread_id") or stopped.get("draft_id", 0) // 1000
+        else:
+            chat_id = chat.id if chat else None
+        thread = self.store.get(chat_id, tid) if chat_id and tid else None
+        if not thread:
+            return
+        user = update.effective_user
+        if not stopped and (not user or (0 not in self.allowed_users and user.id not in self.allowed_users)):
+            raise ApplicationHandlerStop
+        try:
+            if stopped:
+                await self.stop(thread)
+            elif update.callback_query:
+                await self.callback(thread, update.callback_query)
+            elif message and (message.text or message.caption or message.effective_attachment):
+                text = message.text or message.caption or ""
+                command = text.split(maxsplit=1)[0].split("@")[0] if text.startswith("/") else ""
+                if command in {"/abort", "/stop"}:
+                    await self.stop(thread)
+                elif command == "/model":
+                    await self.models(thread)
+                elif command == "/permissions":
+                    rows = [[InlineKeyboardButton(label, callback_data=f"oc:permissions:{value}")]
+                            for label, value in [("只读", "read-only"), ("项目读写，命令需确认", "workspace"), ("全部允许", "full")]]
+                    await self.send(thread, "设置 OpenCode 会话权限：", reply_markup=InlineKeyboardMarkup(rows))
+                elif command in {"/status", "/sessions"}:
+                    info = await self.client.session(thread["session_id"])
+                    await self.send(thread, f"OpenCode {info['id']}\n状态：{'已连接' if self.ready.is_set() else '重连中'}\n内网：http://codeanywhere.buddy.shopee.io\n外网：https://work-ca.sxf.im")
+                elif command:
+                    await self.send(thread, "OpenCode 通道支持 /model、/permissions、/status、/abort；其他设置可在同一会话的 Web/CLI 操作。")
+                elif message.media_group_id:
+                    await self.collect_album(thread, message, context)
+                else:
+                    await self.input(thread, [message], context)
+        except Exception as exc:
+            log.warning("OpenCode Telegram operation failed (%s)", type(exc).__name__)
+            await self.drafts.pause(thread["topic_id"])
+            await self.send(thread, "OpenCode 操作暂未完成；已持久保存的输入会在重连后重试，可用 /status 查看连接。")
+        raise ApplicationHandlerStop
+
+    async def stop(self, thread):
+        await self.drafts.pause(thread["topic_id"])
+        # Clear durable pending input as well as the server's queued inbox.
+        for item in self.store.pending():
+            if item["session_id"] == thread["session_id"]:
+                self.store.accept(item["id"])
+        async with self.locks[thread["session_id"]]:
+            inbox = await self.client.request("GET", f"/api/session/{thread['session_id']}/inbox")
+            for item in inbox.get("data", []) if isinstance(inbox, dict) else inbox:
+                if item["type"] == "user":
+                    await self.client.request("DELETE", f"/api/session/{thread['session_id']}/inbox/{item['id']}")
+            await self.client.interrupt(thread["session_id"])
+
+    async def input(self, thread, messages, context):
+        from src.bot import _download_attachment
+        messages = sorted(messages, key=lambda m: m.message_id)
+        message = messages[0]
+        text = "\n".join(m.text or m.caption or "" for m in messages).strip()
+        reply = message.reply_to_message
+        if reply and (reply.text or reply.caption):
+            text = f"[引用消息]\n{reply.text or reply.caption}\n[/引用消息]\n\n{text}"
+        files = []
+        for m in messages:
+            if not m.effective_attachment:
+                continue
+            path, ext, error = await _download_attachment(m, context, thread["directory"])
+            if error:
+                await self.send(thread, error)
+                return
+            if path:
+                full = Path(thread["directory"]) / path
+                text += f"\n附件：{path}"
+                if ext in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf"}:
+                    files.append({"uri": full.as_uri(), "name": full.name})
+        if not text and not files:
+            return
+        key = input_id(thread["chat_id"], thread["topic_id"], message.message_id)
+        self.store.enqueue(key, thread["session_id"], {"text": text, "files": files})
+        self.drafts.begin(self.bot, thread["chat_id"], thread["topic_id"])
+        if self.ready.is_set():
+            async with self.locks[thread["session_id"]]:
+                await self.drain_inputs()
+
+    async def collect_album(self, thread, message, context):
+        key = (thread["chat_id"], thread["topic_id"], message.media_group_id)
+        bucket = self.menu_options.setdefault(key, [])
+        bucket.append(message)
+        old = self.albums.get(key)
+        if old:
+            old.cancel()
+
+        async def flush():
+            await asyncio.sleep(1.2)
+            self.albums.pop(key, None)
+            await self.input(thread, self.menu_options.pop(key), context)
+
+        self.albums[key] = asyncio.create_task(flush())
+
+    async def callback(self, thread, query):
+        await query.answer()
+        fields = (query.data or "").split(":")
+        if len(fields) != 3 or fields[0] != "oc":
+            return
+        _, token, value = fields
+        sid = thread["session_id"]
+        if token == "effort":
+            if value not in {"low", "medium", "high"}:
+                return
+            model = (await self.client.session(sid)).get("model", {})
+            model["variant"] = value
+            await self.client.request("POST", f"/api/session/{sid}/model", body={"model": model})
+            await query.edit_message_text(f"OpenCode effort 已切换：{value}")
+        elif token == "permissions":
+            if value not in {"full", "workspace", "read-only"}:
+                return
+            rules = [{"action": "*", "resource": "*", "effect": "allow" if value == "full" else "ask"}]
+            if value != "full":
+                rules += [{"action": action, "resource": "*", "effect": "allow"} for action in ["read", "glob", "grep", "question"]]
+                rules += [{"action": "edit", "resource": "*", "effect": "allow" if value == "workspace" else "deny"}]
+                if value == "read-only":
+                    rules += [{"action": action, "resource": "*", "effect": "deny"} for action in ["shell", "subagent", "execute"]]
+            await self.client.request("PATCH", f"/api/session/{sid}", body={"permissions": rules})
+            await query.edit_message_text(f"OpenCode 权限已切换：{value}")
+        elif token.startswith("m"):
+            model = self.menu_options.get(token)
+            if not model:
+                await self.models(thread)
+                return
+            await self.client.request("POST", f"/api/session/{sid}/model", body={"model": model})
+            await query.edit_message_text(f"OpenCode 模型已切换：{model['providerID']}/{model['id']}")
+        elif token.startswith("p"):
+            target = self.menu_options.get(token)
+            if not target or target[0] != sid:
+                await self.pending_permissions(thread)
+                return
+            if value not in {"once", "reject"}:
+                return
+            await self.client.request("POST", f"/api/session/{sid}/permission/{target[1]}/reply", body={"decision": value})
+            await query.edit_message_text("OpenCode 权限选择已提交。")

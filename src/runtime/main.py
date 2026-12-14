@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+from pathlib import Path
 import signal
 
 from src import config
@@ -23,6 +25,21 @@ async def run() -> None:
         get_updates_request=updates_request,
     )
 
+    opencode = None
+    if os.getenv("CODE_ANYWHERE_OPENCODE_URL"):
+        from src.opencode.bridge import Bridge
+        from src.opencode.client import OpenCodeClient
+        from src.opencode.store import Store
+
+        password = Path(os.environ["CODE_ANYWHERE_OPENCODE_PASSWORD_FILE"]).read_text().strip()
+        opencode = Bridge(
+            app.bot,
+            OpenCodeClient(os.environ["CODE_ANYWHERE_OPENCODE_URL"], password),
+            Store(Path(os.environ["CODE_ANYWHERE_OPENCODE_STATE"])),
+            config.ALLOWED_USERS,
+        )
+        opencode.install(app)
+
     original_post_init = app.post_init
 
     async def combined_post_init(application):
@@ -39,6 +56,8 @@ async def run() -> None:
         config.RUNTIME_DEDUPE_FILE,
     )
     await worker.start()
+    if opencode:
+        await opencode.start()
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -49,6 +68,8 @@ async def run() -> None:
     try:
         await stop.wait()
     finally:
+        if opencode:
+            await opencode.close()
         await stop_watchers()
         await worker.close()
 
