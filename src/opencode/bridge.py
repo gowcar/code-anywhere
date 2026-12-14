@@ -3,12 +3,10 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-import contextlib
 import hashlib
 import json
 import logging
 from pathlib import Path
-import time
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ApplicationHandlerStop, TypeHandler
@@ -20,6 +18,7 @@ from src.telegram_ui import PrivateDrafts
 
 from .client import OpenCodeClient
 from .store import Store, input_id
+from .forms import Forms
 
 log = logging.getLogger("code-anywhere.opencode")
 TERMINAL = {"session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"}
@@ -36,6 +35,7 @@ class Bridge:
         self.buffers = {}
         self.menu_options = {}
         self.albums = {}
+        self.forms = Forms(self)
 
     def install(self, app):
         # Only durable opt-in bindings are intercepted; Guardian never loads this.
@@ -112,6 +112,7 @@ class Bridge:
             if partials:
                 self.drafts.replace(thread["topic_id"], partials[-1])
         await self.pending_permissions(thread)
+        await self.pending_forms(thread)
 
     async def run(self):
         delay = 1
@@ -148,7 +149,7 @@ class Bridge:
 
     async def event(self, event):
         kind, data = event["type"], event.get("data", {})
-        thread = self.thread_for_session(data.get("sessionID"))
+        thread = self.thread_for_session(data.get("sessionID") or data.get("form", {}).get("sessionID"))
         if not thread:
             return
         sid, tid = thread["session_id"], thread["topic_id"]
@@ -172,6 +173,8 @@ class Bridge:
                     await self.text(thread, "👤 " + message.get("text", ""), f"{sid}:{message['id']}:user")
             elif kind == "permission.asked":
                 await self.offer_permission(thread, data)
+            elif kind == "form.created":
+                await self.forms.offer(thread, data["form"])
             elif kind in TERMINAL:
                 await self.drafts.pause(tid)
                 # Preserve public partial output on cancellation; reasoning/tool
@@ -190,6 +193,11 @@ class Bridge:
         result = await self.client.request("GET", f"/api/session/{thread['session_id']}/permission")
         for item in result.get("data", []) if isinstance(result, dict) else result:
             await self.offer_permission(thread, item)
+
+    async def pending_forms(self, thread):
+        result = await self.client.request("GET", f"/api/session/{thread['session_id']}/form")
+        for item in result.get("data", []) if isinstance(result, dict) else result:
+            await self.forms.offer(thread, item)
 
     async def offer_permission(self, thread, data):
         # A short local callback handle keeps Telegram's callback_data <=64 bytes.
@@ -243,7 +251,8 @@ class Bridge:
             if stopped:
                 await self.stop(thread)
             elif update.callback_query:
-                await self.callback(thread, update.callback_query)
+                async with self.locks[thread["session_id"]]:
+                    await self.callback(thread, update.callback_query)
             elif message and (message.text or message.caption or message.effective_attachment):
                 text = message.text or message.caption or ""
                 command = text.split(maxsplit=1)[0].split("@")[0] if text.startswith("/") else ""
@@ -260,6 +269,8 @@ class Bridge:
                     await self.send(thread, f"OpenCode {info['id']}\n状态：{'已连接' if self.ready.is_set() else '重连中'}\n内网：http://codeanywhere.buddy.shopee.io\n外网：https://work-ca.sxf.im")
                 elif command:
                     await self.send(thread, "OpenCode 通道支持 /model、/permissions、/status、/abort；其他设置可在同一会话的 Web/CLI 操作。")
+                elif text and await self.forms.text(thread, text):
+                    pass
                 elif message.media_group_id:
                     await self.collect_album(thread, message, context)
                 else:
@@ -335,7 +346,9 @@ class Bridge:
             return
         _, token, value = fields
         sid = thread["session_id"]
-        if token == "effort":
+        if token.startswith("f"):
+            await self.forms.callback(thread, token, value)
+        elif token == "effort":
             if value not in {"low", "medium", "high"}:
                 return
             model = (await self.client.session(sid)).get("model", {})
