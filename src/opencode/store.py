@@ -1,0 +1,73 @@
+"""Durable Thread/session mapping and outbound delivery receipts."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from pathlib import Path
+
+
+def input_id(chat_id: int, topic_id: int, message_id: int) -> str:
+    value = f"telegram:{chat_id}:{topic_id}:{message_id}"
+    return "msg_ca_" + hashlib.sha256(value.encode()).hexdigest()[:40]
+
+
+class Store:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path)
+        path.chmod(0o600)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS threads (
+                chat_id INTEGER NOT NULL, topic_id INTEGER NOT NULL,
+                session_id TEXT NOT NULL UNIQUE, directory TEXT NOT NULL,
+                PRIMARY KEY(chat_id, topic_id)
+            );
+            CREATE TABLE IF NOT EXISTS delivered (
+                key TEXT PRIMARY KEY, telegram_id INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS inputs (
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
+                payload TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0
+            );
+        """)
+
+    def close(self):
+        self.db.close()
+
+    def bind(self, chat_id, topic_id, session_id, directory):
+        with self.db:
+            self.db.execute("INSERT INTO threads VALUES (?, ?, ?, ?)",
+                            (chat_id, topic_id, session_id, str(Path(directory).resolve())))
+
+    def threads(self):
+        return [dict(row) for row in self.db.execute("SELECT * FROM threads")]
+
+    def get(self, chat_id, topic_id):
+        row = self.db.execute("SELECT * FROM threads WHERE chat_id=? AND topic_id=?",
+                              (chat_id, topic_id)).fetchone()
+        return dict(row) if row else None
+
+    def sent(self, key):
+        return self.db.execute("SELECT 1 FROM delivered WHERE key=?", (key,)).fetchone() is not None
+
+    def mark(self, key, telegram_id=None):
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO delivered VALUES (?, ?)", (key, telegram_id))
+
+    def enqueue(self, message_id, session_id, payload):
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO inputs VALUES (?, ?, ?, 0)",
+                            (message_id, session_id, json.dumps(payload)))
+
+    def pending(self):
+        return [dict(row) for row in self.db.execute("SELECT * FROM inputs WHERE accepted=0")]
+
+    def accept(self, message_id):
+        with self.db:
+            self.db.execute("UPDATE inputs SET accepted=1 WHERE id=?", (message_id,))
+
+    def is_own_input(self, message_id):
+        return self.db.execute("SELECT 1 FROM inputs WHERE id=?", (message_id,)).fetchone() is not None
