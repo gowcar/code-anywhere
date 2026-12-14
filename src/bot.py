@@ -1426,7 +1426,7 @@ def _update_cwd(update: Update) -> str | None:
 
 # 私聊 Thread 模式：输入框下方常驻的快捷按钮（回复键盘）。点了由桥接处理，不转给会话
 KEY_SCREEN, KEY_ABORT = "📸 看终端", "⏹ 中断"
-KEYBOARD_FILE = config.PROJECT_ROOT / ".reply-keyboard.json"
+KEYBOARD_FILE = config.STATE_ROOT / ".reply-keyboard.json"
 
 
 def quick_keyboard():
@@ -1970,7 +1970,11 @@ async def sync_all_projects(bot, chat_id: int):
         if path and not Path(path).is_dir():
             log.warning("[sync] directory missing; preserving topic=%s path=%s", topic_id, path)
 
-    all_projects = projects.discover()
+    all_projects = [
+        p for p in projects.discover()
+        if not config.GUARDIAN_THREAD_ID
+        or Path(p["path"]).resolve() != config.GUARDIAN_WORKSPACE.resolve()
+    ]
 
     # 外脑：为所有项目确保 recon/ 骨架（幂等，绝不覆盖已有文件）
     for _p in all_projects:

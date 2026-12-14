@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from src import backends, config, model_prefs, projects, recon, state
@@ -35,7 +36,12 @@ def ensure_guardian_workspace(
     if topic_id is not None:
         projects.bind(topic_id, str(path))
         state.set_cwd(topic_id, str(path))
-    backends.set_backend(str(path), "codex")
+    preferences = (
+        json.loads(backends.PREFERENCES_FILE.read_text())
+        if backends.PREFERENCES_FILE.exists() else {}
+    )
+    if str(path) not in preferences:
+        backends.set_backend(str(path), "codex")
     current = model_prefs.get(str(path), "codex")
     if not current.get("model"):
         model_prefs.update(str(path), "codex", model="gpt-6-astra")

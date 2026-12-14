@@ -14,7 +14,7 @@ import os
 import time
 from pathlib import Path
 
-from src.config import PROJECT_ROOT
+from src.config import STATE_ROOT as PROJECT_ROOT
 
 log = logging.getLogger("code-anywhere.rotation")
 

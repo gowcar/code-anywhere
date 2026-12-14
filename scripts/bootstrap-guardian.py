@@ -2,10 +2,12 @@
 """Create/bind the Guardian Thread before switching to split services."""
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+os.environ["CODE_ANYWHERE_ROLE"] = "guardian"
 
 from src.guardian.bootstrap import bootstrap_guardian
 

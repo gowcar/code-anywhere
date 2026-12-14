@@ -29,6 +29,10 @@ CHAT_ID: int | None = int(os.getenv("CHAT_ID", "0")) or None
 
 # Hook HTTP
 BOT_PORT = int(os.getenv("BOT_PORT", "5000"))
+WORKER_ROLE = os.getenv("CODE_ANYWHERE_ROLE", "runtime")
+GUARDIAN_PORT = int(os.getenv("GUARDIAN_PORT", str(BOT_PORT + 1)))
+if WORKER_ROLE == "guardian":
+    BOT_PORT = GUARDIAN_PORT
 
 # Guardian / multi-process IPC
 GUARDIAN_THREAD_ID: int | None = int(os.getenv("GUARDIAN_THREAD_ID", "0")) or None
@@ -54,6 +58,8 @@ RUNTIME_DEDUPE_FILE = PROCESS_STATE_DIR / "runtime-updates.sqlite3"
 
 # 路径
 PROJECT_ROOT = Path(__file__).parent.parent
-STATE_FILE = PROJECT_ROOT / ".state.json"
+STATE_ROOT = PROCESS_STATE_DIR / "guardian" if WORKER_ROLE == "guardian" else PROJECT_ROOT
+STATE_ROOT.mkdir(parents=True, exist_ok=True)
+STATE_FILE = STATE_ROOT / ".state.json"
 LOG_DIR = PROJECT_ROOT / "logs"
 LOG_DIR.mkdir(exist_ok=True)

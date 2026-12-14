@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 
-from src.config import PROJECT_ROOT
+from src.config import STATE_ROOT as PROJECT_ROOT
 
 PERMISSIONS_FILE = PROJECT_ROOT / ".permissions.json"
 MODES = {"full": "danger-full-access", "workspace": "workspace-write", "read-only": "read-only"}

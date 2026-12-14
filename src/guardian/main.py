@@ -6,7 +6,7 @@ import asyncio
 import signal
 
 from src import config
-from src.api_server import set_bot, stop_watchers
+from src.api_server import set_bot, start_api_server, stop_watchers
 from src.bot import create_app
 from src.ipc import GatewayRequest, WorkerTarget
 from src.log import setup_logging
@@ -34,6 +34,7 @@ async def run() -> None:
         if original_post_init:
             await original_post_init(application)
         set_bot(application.bot, application)
+        await start_api_server()
 
     app.post_init = combined_post_init
     worker = PtbWorker(

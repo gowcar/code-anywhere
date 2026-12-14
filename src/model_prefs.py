@@ -11,7 +11,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.config import PROJECT_ROOT
+from src.config import STATE_ROOT as PROJECT_ROOT
 
 PREFS_FILE = PROJECT_ROOT / ".model-prefs.json"
 

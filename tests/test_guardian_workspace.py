@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -57,6 +60,38 @@ class GuardianWorkspaceTests(unittest.TestCase):
                 guardian.ensure_guardian_workspace(4708, workspace)
                 self.assertEqual((workspace / "AGENTS.md").read_text(), "custom")
                 self.assertEqual(model_prefs.get(str(workspace), "codex")["model"], "custom-model")
+                backends.set_backend(str(workspace), "claude")
+                guardian.ensure_guardian_workspace(4708, workspace)
+                self.assertEqual(backends.get_backend(str(workspace)), "claude")
+
+    def test_guardian_process_uses_independent_state_and_hook_port(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = {
+                **os.environ,
+                "CODE_ANYWHERE_ROLE": "guardian",
+                "CODE_ANYWHERE_NO_BOT_TOKEN": "1",
+                "CODE_ANYWHERE_PROCESS_STATE_DIR": directory,
+                "BOT_PORT": "15000",
+                "GUARDIAN_PORT": "15001",
+            }
+            script = """
+import json, os
+from src import config, projects, backends, model_prefs, permissions, rotation, api_server, bot
+paths = [config.STATE_FILE, projects.BINDINGS_FILE, backends.PREFERENCES_FILE,
+         backends.SESSIONS_FILE, model_prefs.PREFS_FILE, permissions.PERMISSIONS_FILE,
+         rotation.STATE_FILE, api_server.WATCH_OFFSETS_FILE, bot.KEYBOARD_FILE]
+print(json.dumps({'paths': [str(p) for p in paths], 'port': config.BOT_PORT,
+                  'token': config.BOT_TOKEN, 'env_token': os.getenv('BOT_TOKEN'),
+                  'launch': backends.launch_env_args('claude')}))
+"""
+            result = subprocess.run([sys.executable, "-c", script], env=env,
+                                    check=True, capture_output=True, text=True)
+            data = json.loads(result.stdout)
+            self.assertTrue(all(Path(p).parent == Path(directory) / "guardian" for p in data["paths"]))
+            self.assertEqual(data["port"], 15001)
+            self.assertIsNone(data["token"])
+            self.assertIsNone(data["env_token"])
+            self.assertIn("CA_BOT_PORT=15001", data["launch"])
 
 
 if __name__ == "__main__":

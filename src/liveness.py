@@ -17,7 +17,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from src.config import PROJECT_ROOT
+from src.config import STATE_ROOT as PROJECT_ROOT
 
 log = logging.getLogger("code-anywhere.liveness")
 

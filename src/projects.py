@@ -11,12 +11,12 @@ import os
 import re
 from pathlib import Path
 
-from src.config import PROJECT_ROOT
+from src.config import PROJECT_ROOT, STATE_ROOT
 
 log = logging.getLogger("code-anywhere.projects")
 
 # topic_id → project_path 的绑定
-BINDINGS_FILE = PROJECT_ROOT / ".bindings.json"
+BINDINGS_FILE = STATE_ROOT / ".bindings.json"
 _bindings: dict[int, str] = {}   # topic_id → project_path
 
 

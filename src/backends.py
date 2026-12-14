@@ -12,7 +12,7 @@ import tomllib
 from pathlib import Path
 
 from src import procinfo
-from src.config import PROJECT_ROOT
+from src.config import STATE_ROOT as PROJECT_ROOT
 
 PREFERENCES_FILE = PROJECT_ROOT / ".backends.json"
 SESSIONS_FILE = PROJECT_ROOT / ".codex-sessions.json"
@@ -293,6 +293,8 @@ def launch_env_args(backend: str) -> list[str]:
     for key in sorted(keys):
         if value := os.environ.get(key):
             args += ["-e", f"{key}={value}"]
+    from src import config
+    args += ["-e", f"CA_BOT_PORT={config.BOT_PORT}"]
     return args
 
 

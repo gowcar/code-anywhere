@@ -33,4 +33,5 @@ cd ~/workspace/code-anywhere
 - 凭据不随仓库迁移：Claude/Codex 登录、GitLab 令牌、git SSH 公钥都在新机器上重新做。
 - 话题与目录的绑定（`.bindings.json`）不迁移：新机器路径不同，项目首次在 claude/codex 里说话后 5 分钟内自动建话题。
 - 服务由 systemd/launchd 管理，**不要**再用 `./code-anywhere.sh start`，会起第二个实例抢消息。Linux 用 `code-anywhere.target` 统一拉起三进程。
+- Guardian 的绑定、模型选择、watcher 断点独立保存在 `~/.local/state/code-anywhere/guardian/`，Hook API 默认使用 Runtime 端口加一（默认 5001，可用 `GUARDIAN_PORT` 配置）；重启或停止 Runtime 不影响 Guardian。
 - 全局规则以仓库模板为准：要改跨 session 规则或 issue 规则，改 `provision/templates/global-rules.md` 后重跑 `./setup --only rules`。

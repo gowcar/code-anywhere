@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from src import backends, config, procinfo, projects
-from src.config import PROJECT_ROOT
+from src.config import STATE_ROOT as PROJECT_ROOT
 
 RECEIPTS = PROJECT_ROOT / '.agent-message-receipts.sqlite3'
 _locks = {}

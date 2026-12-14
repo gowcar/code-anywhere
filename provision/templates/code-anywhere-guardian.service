@@ -12,6 +12,7 @@ KillMode=process
 Environment=PATH={{PATH}}
 Environment=PYTHONUNBUFFERED=1
 Environment=CODE_ANYWHERE_NO_BOT_TOKEN=1
+Environment=CODE_ANYWHERE_ROLE=guardian
 Restart=always
 RestartSec=2
 StandardOutput=append:{{REPO}}/logs/guardian-worker.log

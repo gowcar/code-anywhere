@@ -9,11 +9,12 @@
 import logging
 from logging.handlers import TimedRotatingFileHandler
 
-from src.config import LOG_DIR
+from src.config import LOG_DIR, WORKER_ROLE
 
 
 def setup_logging():
-    log_file = LOG_DIR / "code-anywhere.log"
+    name = {"guardian": "guardian.log", "gateway": "gateway.log"}.get(WORKER_ROLE, "code-anywhere.log")
+    log_file = LOG_DIR / name
 
     # 文件 handler：按天滚动，保留 7 天
     file_handler = TimedRotatingFileHandler(

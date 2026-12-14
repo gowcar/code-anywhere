@@ -617,7 +617,7 @@ async def handle_session_start(request: web.Request) -> web.Response:
 _watchers: dict[str, asyncio.Task] = {}
 
 # 已完整转发到的位置（按日志文件）：服务重启后从这里接着转发，不丢重启间隙里的回复
-WATCH_OFFSETS_FILE = Path(__file__).resolve().parent.parent / ".watch-offsets.json"
+WATCH_OFFSETS_FILE = config.STATE_ROOT / ".watch-offsets.json"
 WATCH_RESUME_MAX_AGE = 6 * 3600      # 停机太久不补发，免得一次性刷屏
 WATCH_RESUME_MAX_BACKLOG = 1 << 20   # 积压超过 1MB 同理
 _watch_offsets: dict[str, list] | None = None

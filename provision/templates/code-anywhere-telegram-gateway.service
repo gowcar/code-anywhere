@@ -11,6 +11,7 @@ ExecStart={{REPO}}/.venv/bin/python -m src.telegram_gateway.main
 KillMode=process
 Environment=PATH={{PATH}}
 Environment=PYTHONUNBUFFERED=1
+Environment=CODE_ANYWHERE_ROLE=gateway
 Restart=always
 RestartSec=2
 StandardOutput=append:{{REPO}}/logs/telegram-gateway.log
