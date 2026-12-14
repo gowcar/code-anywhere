@@ -9,7 +9,7 @@ from telegram.ext import ApplicationHandlerStop
 from telegram.error import BadRequest
 
 from src.opencode.bridge import Bridge
-from src.opencode.store import Store
+from src.opencode.store import Store, input_id
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
@@ -108,3 +108,11 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                                 edit_message_text=AsyncMock())
         await self.bridge.callback(self.thread, query)
         self.client.request.assert_awaited_once()
+
+    async def test_recovered_accepted_album_does_not_leave_a_thinking_draft(self):
+        key = input_id(42, 7, 100)
+        self.store.enqueue(key, "ses_test", {"text": "photo"})
+        self.store.accept(key)
+        self.assertTrue(await self.bridge.input(self.thread, [SimpleNamespace(message_id=100)], None))
+        self.assertEqual(self.bridge.drafts.turns, {})
+        self.client.prompt.assert_not_awaited()

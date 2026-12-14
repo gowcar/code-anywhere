@@ -8,7 +8,7 @@ import json
 import logging
 from pathlib import Path
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import ApplicationHandlerStop, TypeHandler
 from telegram.error import BadRequest
 
@@ -44,6 +44,11 @@ class Bridge:
     async def start(self):
         await self.client.__aenter__()
         self.task = asyncio.create_task(self.run(), name="ca:opencode-events")
+        for key, messages in self.store.albums().items():
+            chat_id, topic_id, _ = key.split(":", 2)
+            thread = self.store.get(int(chat_id), int(topic_id))
+            if thread:
+                self.schedule_album(thread, key, None)
 
     async def close(self):
         tasks = [self.task, *self.albums.values()]
@@ -97,7 +102,8 @@ class Bridge:
                     await self.text(thread, "👤 " + message.get("text", ""),
                                      f"{thread['session_id']}:{message['id']}:user")
             elif message["type"] == "assistant":
-                # Running text is a snapshot, not a delta; keep it in previews.
+                # Running snapshots overlap queued volatile deltas, so only
+                # completed text is reconciled into persistent output.
                 completed = bool(message.get("time", {}).get("completed"))
                 # v2 uses an ordinal per text fragment, independently of
                 # reasoning/tool parts' positions in the message content array.
@@ -130,8 +136,8 @@ class Bridge:
                             for thread in self.store.threads():
                                 async with self.locks[thread["session_id"]]:
                                     await self.reconcile(thread)
-                            await self.drain_inputs()
                             self.ready.set()
+                            await self.drain_inputs()
                             delay = 1
                             log.info("OpenCode events connected; threads=%s", len(self.store.threads()))
                         else:
@@ -313,6 +319,12 @@ class Bridge:
         from src.bot import _download_attachment
         messages = sorted(messages, key=lambda m: m.message_id)
         message = messages[0]
+        key = input_id(thread["chat_id"], thread["topic_id"], message.message_id)
+        status = self.store.input_status(key)
+        if status is not None:
+            if status == 0 and self.ready.is_set():
+                await self.drain_inputs()
+            return True
         text = "\n".join(m.text or m.caption or "" for m in messages).strip()
         reply = message.reply_to_message
         if reply and (reply.text or reply.caption):
@@ -324,33 +336,48 @@ class Bridge:
             path, ext, error = await _download_attachment(m, context, thread["directory"])
             if error:
                 await self.send(thread, error)
-                return
+                return False
             if path:
                 full = Path(thread["directory"]) / path
                 text += f"\n附件：{path}"
                 if ext in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf"}:
                     files.append({"uri": full.as_uri(), "name": full.name})
         if not text and not files:
-            return
-        key = input_id(thread["chat_id"], thread["topic_id"], message.message_id)
+            return True
         self.store.enqueue(key, thread["session_id"], {"text": text, "files": files})
         self.drafts.begin(self.bot, thread["chat_id"], thread["topic_id"])
         if self.ready.is_set():
             async with self.locks[thread["session_id"]]:
                 await self.drain_inputs()
+        return True
 
     async def collect_album(self, thread, message, context):
-        key = (thread["chat_id"], thread["topic_id"], message.media_group_id)
-        bucket = self.menu_options.setdefault(key, [])
-        bucket.append(message)
+        key = f"{thread['chat_id']}:{thread['topic_id']}:{message.media_group_id}"
+        # Persist Telegram file IDs before acknowledging an individual update.
+        # A worker restart during the album debounce must not lose the photos.
+        self.store.add_album_message(key, message.to_dict())
+        self.schedule_album(thread, key, context)
+
+    def schedule_album(self, thread, key, context):
         old = self.albums.get(key)
         if old:
             old.cancel()
 
         async def flush():
-            await asyncio.sleep(1.2)
-            self.albums.pop(key, None)
-            await self.input(thread, self.menu_options.pop(key), context)
+            try:
+                await asyncio.sleep(1.2)
+                messages = [Message.de_json(item, self.bot) for item in self.store.albums().get(key, [])]
+                if messages:
+                    if await self.input(thread, messages, context):
+                        self.store.remove_album(key)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.warning("OpenCode album retained for retry (%s)", type(exc).__name__)
+                await self.send(thread, "相册已保存，处理失败；可重启 Runtime 重试。")
+            finally:
+                if self.albums.get(key) is asyncio.current_task():
+                    self.albums.pop(key, None)
 
         self.albums[key] = asyncio.create_task(flush())
 

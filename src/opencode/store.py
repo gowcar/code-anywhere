@@ -32,6 +32,10 @@ class Store:
                 id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
                 payload TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS album_messages (
+                album_key TEXT NOT NULL, message_id INTEGER NOT NULL, payload TEXT NOT NULL,
+                PRIMARY KEY(album_key, message_id)
+            );
         """)
 
     def close(self):
@@ -71,3 +75,22 @@ class Store:
 
     def is_own_input(self, message_id):
         return self.db.execute("SELECT 1 FROM inputs WHERE id=?", (message_id,)).fetchone() is not None
+
+    def input_status(self, message_id):
+        row = self.db.execute("SELECT accepted FROM inputs WHERE id=?", (message_id,)).fetchone()
+        return row[0] if row else None
+
+    def add_album_message(self, album_key, message):
+        with self.db:
+            self.db.execute("INSERT OR IGNORE INTO album_messages VALUES (?, ?, ?)",
+                            (album_key, message["message_id"], json.dumps(message)))
+
+    def albums(self):
+        groups = {}
+        for row in self.db.execute("SELECT * FROM album_messages ORDER BY message_id"):
+            groups.setdefault(row["album_key"], []).append(json.loads(row["payload"]))
+        return groups
+
+    def remove_album(self, key):
+        with self.db:
+            self.db.execute("DELETE FROM album_messages WHERE album_key=?", (key,))
