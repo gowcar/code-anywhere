@@ -78,6 +78,10 @@ def extract_route(raw_update: Mapping[str, Any], guardian_thread_id: int) -> Rou
             chat = stopped.get("chat")
             chat_id = _integer(chat.get("id")) if isinstance(chat, Mapping) else None
             thread_id = _integer(stopped.get("message_thread_id"))
+            if thread_id is None:
+                draft_id = _integer(stopped.get("draft_id"))
+                if draft_id is not None and draft_id >= 1000:
+                    thread_id = draft_id // 1000
             sender = stopped.get("from")
             user_id = _integer(sender.get("id")) if isinstance(sender, Mapping) else None
 

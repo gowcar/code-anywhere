@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -36,6 +37,7 @@ class BotApiProxy:
         self.request = request
         self.api_base_url = api_base_url.rstrip("/")
         self.file_base_url = file_base_url.rstrip("/")
+        self._thread_locks: dict[tuple, asyncio.Lock] = {}
 
     async def initialize(self) -> None:
         await self.request.initialize()
@@ -71,7 +73,12 @@ class BotApiProxy:
                 json_parameters=dict(parameters),
                 multipart_data={name: item.field_tuple for name, item in attachments.items()},
             )
-            status, payload = await self.request.do_request(url, "POST", data)  # type: ignore[arg-type]
+            if resource in {"sendMessageDraft", "sendMessage"}:
+                key = (parameters.get("chat_id"), parameters.get("message_thread_id"))
+                async with self._thread_locks.setdefault(key, asyncio.Lock()):
+                    status, payload = await self.request.do_request(url, "POST", data)  # type: ignore[arg-type]
+            else:
+                status, payload = await self.request.do_request(url, "POST", data)  # type: ignore[arg-type]
         elif operation == "file_download":
             if parameters or attachments or resource.startswith("/") or ".." in resource.split("/"):
                 raise ValueError("invalid Telegram file download request")

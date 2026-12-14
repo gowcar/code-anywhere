@@ -36,7 +36,8 @@ class RoutingTests(unittest.TestCase):
         upd = Update.de_json({"update_id": 1, "stopped_message_generation": {
             "chat": {"id": 42, "type": "private"}, "message_thread_id": 4705, "draft_id": 4705}}, None)
         context = SimpleNamespace(bot=SimpleNamespace(send_message=AsyncMock()))
-        with patch.object(bot.projects, "get_path", return_value="/w/ios"), \
+        with patch.object(bot.config, "CHAT_ID", 42), \
+             patch.object(bot.projects, "get_path", return_value="/w/ios"), \
              patch.object(bot, "_abort_project", AsyncMock(return_value="⏹ 已中断当前回合")) as abort:
             asyncio.run(bot._on_stopped_generation(upd, context))
         abort.assert_awaited_once_with(context.bot, "/w/ios", 42, 4705)
@@ -78,9 +79,12 @@ class RoutingTests(unittest.TestCase):
         inject.assert_awaited_once()
         react.assert_not_called()
 
-    def test_no_typing_indicator_in_private_thread_mode(self):
-        with patch.object(bot.config, "CHAT_ID", 42), patch.object(bot.asyncio, "create_task") as create:
+    def test_private_thread_uses_native_thinking_instead_of_chat_action(self):
+        with patch.object(bot.config, "CHAT_ID", 42), \
+             patch("src.telegram_ui.drafts.begin") as begin, \
+             patch.object(bot.asyncio, "create_task") as create:
             bot.start_typing(None, 42, 4707)
+        begin.assert_called_once_with(None, 42, 4707)
         create.assert_not_called()
 
     def test_reply_quote_only_when_session_idle(self):

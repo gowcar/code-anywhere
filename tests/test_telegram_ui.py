@@ -1,0 +1,83 @@
+import asyncio
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from src import telegram_ui
+from src.telegram_gateway.routing import GatewayRouter
+from src.ipc import WorkerTarget
+
+
+class PrivateDraftTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.presenter = telegram_ui.PrivateDrafts()
+        self.bot = SimpleNamespace(send_message_draft=AsyncMock())
+        self.gap = patch.object(telegram_ui, "UPDATE_GAP", 0)
+        self.gap.start()
+
+    async def asyncTearDown(self):
+        await self.presenter.close()
+        self.gap.stop()
+
+    async def until_calls(self, count):
+        for _ in range(100):
+            if self.bot.send_message_draft.await_count >= count:
+                return
+            await asyncio.sleep(0)
+        self.fail(f"Expected {count} draft updates")
+
+    async def test_native_thinking_then_real_public_deltas_use_same_draft(self):
+        self.presenter.begin(self.bot, 42, 7)
+        await self.until_calls(1)
+        first = self.bot.send_message_draft.call_args.kwargs
+        self.assertEqual(first["text"], "")
+        self.assertTrue(first["api_kwargs"]["can_stop"])
+        self.presenter.append(7, "你好")
+        await self.until_calls(2)
+        second = self.bot.send_message_draft.call_args.kwargs
+        self.presenter.append(7, "，世界")
+        await self.until_calls(3)
+        third = self.bot.send_message_draft.call_args.kwargs
+        self.assertEqual((second["text"], third["text"]), ("你好", "你好，世界"))
+        self.assertEqual(first["draft_id"], third["draft_id"])
+        route = GatewayRouter(7).route({
+            "update_id": 1, "stopped_message_generation": {
+                "chat": {"id": 42}, "draft_id": first["draft_id"],
+            },
+        })
+        self.assertEqual((route.target, route.thread_id), (WorkerTarget.GUARDIAN, 7))
+
+    async def test_finished_turn_cannot_send_late_draft_and_new_turn_is_empty(self):
+        self.presenter.begin(self.bot, 42, 7)
+        await self.until_calls(1)
+        self.presenter.append(7, "partial")
+        await self.until_calls(2)
+        await self.presenter.pause(7)
+        count = self.bot.send_message_draft.await_count
+        self.presenter.append(7, "must not leak")
+        await asyncio.sleep(0)
+        self.assertEqual(self.bot.send_message_draft.await_count, count)
+        self.presenter.begin(self.bot, 42, 7)
+        await self.until_calls(count + 1)
+        self.assertEqual(self.bot.send_message_draft.call_args.kwargs["text"], "")
+
+    async def test_group_chats_keep_existing_card_fallback(self):
+        self.assertFalse(self.presenter.begin(self.bot, -100, 7))
+        await self.presenter.preview(self.bot, -100, 7, "hello")
+        self.bot.send_message_draft.assert_not_awaited()
+
+    async def test_guardian_starts_the_same_liveness_monitor_as_runtime(self):
+        from src import bot, config, liveness
+        monitor = SimpleNamespace(run=AsyncMock())
+        application = SimpleNamespace(bot=SimpleNamespace(set_my_commands=AsyncMock()))
+        with patch.object(config, "CHAT_ID", 42), patch.object(liveness, "Monitor", return_value=monitor) as ctor:
+            app = bot.create_app(token="0:TEST", role="guardian")
+            await app.post_init(application)
+            await asyncio.sleep(0)
+        ctor.assert_called_once_with(application.bot, 42)
+        monitor.run.assert_awaited_once()
+
+    def test_preview_limit_counts_emoji_without_splitting_surrogates(self):
+        preview = telegram_ui.preview_tail("abc" + "😀" * 3000)
+        self.assertLessEqual(len(preview.encode("utf-16-le")), 8000)
+        self.assertNotIn("�", preview)

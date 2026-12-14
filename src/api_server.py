@@ -661,6 +661,8 @@ async def stop_watchers() -> None:
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+    from src.telegram_ui import drafts
+    await drafts.close()
 
 
 async def _tg_send(**kwargs):
@@ -819,6 +821,9 @@ async def _watch_transcript(session_id: str, path: str, topic_id: int, chat_id: 
                                 or (lifecycle.get("turn_id") and current.get("turn_id") != lifecycle["turn_id"])):
                             continue
                         terminal_sessions.get(session_id, {})["turn_status"] = current
+                        if current.get("activity") == "running":
+                            from src.bot import start_typing
+                            start_typing(_bot, chat_id, topic_id)
                         if current.get("activity") in {"failed", "idle", "interrupted"}:
                             from src.bot import stop_typing
                             stop_typing(topic_id)
@@ -983,6 +988,8 @@ async def _watch_transcript(session_id: str, path: str, topic_id: int, chat_id: 
                             if block.get("type") == "text":
                                 text = block.get("text", "").strip()
                                 if text:
+                                    from src.telegram_ui import drafts
+                                    await drafts.preview(_bot, chat_id, topic_id, text)
                                     liveness.note_activity(topic_id)  # 状态卡之后有了正式回复
                                     from src.image_delivery import send_linked_attachments
                                     await send_linked_attachments(
@@ -1028,6 +1035,9 @@ async def _watch_transcript(session_id: str, path: str, topic_id: int, chat_id: 
                                                     fb = {**send_kwargs, "text": f"✦ {raw}"}
                                                     fb.pop("parse_mode", None)
                                                     await _tg_send(**fb)
+                                    if backend == "codex" and event.get("phase") == "commentary":
+                                        from src.bot import start_typing
+                                        start_typing(_bot, chat_id, topic_id)
                             elif block.get("type") == "tool_use":
                                 tname = block.get("name", "?")
                                 tinput = block.get("input", {}) or {}

@@ -1,4 +1,5 @@
 import json
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -68,6 +69,35 @@ class GatewayRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("WORKER", url)
         self.assertEqual((method, parameters, files),
                          ("POST", {"chat_id": "42", "text": "hello"}, {}))
+
+    async def test_final_message_waits_for_inflight_draft_in_its_thread_only(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        calls = []
+        original = self.telegram.do_request
+
+        async def transport(url, method, request_data=None, **kwargs):
+            if url.endswith("sendMessageDraft"):
+                entered.set()
+                await release.wait()
+            calls.append((url.rsplit("/", 1)[-1], request_data.json_parameters["message_thread_id"]))
+            return await original(url, method, request_data, **kwargs)
+
+        self.telegram.do_request = transport
+
+        async def send(method, thread):
+            data = RequestData([RequestParameter.from_input("chat_id", 42),
+                                RequestParameter.from_input("message_thread_id", thread)])
+            return await self.request.do_request(f"https://api.telegram.org/botWORKER/{method}", "POST", data)
+
+        draft = asyncio.create_task(send("sendMessageDraft", 7))
+        await entered.wait()
+        final = asyncio.create_task(send("sendMessage", 7))
+        other = asyncio.create_task(send("sendMessage", 8))
+        await asyncio.wait_for(other, 2)
+        self.assertFalse(final.done())
+        release.set()
+        await asyncio.gather(draft, final)
+        self.assertEqual(calls[-2:], [("sendMessageDraft", "7"), ("sendMessage", "7")])
 
     async def test_multipart_bytes_cross_socket_without_json_encoding(self):
         content = b"line one\nline two\x00binary"

@@ -1,0 +1,50 @@
+# Telegram private-chat interaction contract
+
+Applies to Guardian, compatibility Runtime, and future OpenCode Server adapters.
+Passing text round trips alone is not sufficient.
+
+- Use native `sendMessageDraft` in private Threads. Empty text displays Telegram's
+  Thinking animation. Keep previews alive during long turns; enable `can_stop`.
+- Show public progress and tool activity, never internal model reasoning.
+- Preserve `/model` buttons, effort/permission selection, reactions, quote replies,
+  albums, inbound downloads, and outbound file delivery.
+- Persist completed output with `sendMessage`; native previews expire after 30s.
+- Stop preview producers before final output, cancellation, errors, and shutdown.
+  A slow in-flight draft must finish before the final message can clear it.
+- Keep ordinary messages and liveness cards as the fallback for unsupported chats.
+
+## Shared runtime boundary
+
+`src/telegram_ui.py` owns private preview behavior. Each Worker has independent
+presentation state; Telegram Gateway owns all network I/O and orders drafts and
+final messages within a Thread without blocking other Threads.
+
+| Public runtime event | Telegram adapter action |
+| --- | --- |
+| Turn accepted/started | `drafts.begin(bot, chat_id, topic_id)` |
+| Text delta | `drafts.append(topic_id, delta)` |
+| Full text snapshot | `drafts.replace(topic_id, text)` |
+| Message completed | `await drafts.pause(topic_id)`, then persist rendered text |
+| More work after commentary | Begin Thinking again |
+| Tool/progress event | Update liveness state/card |
+| Turn completed/failed/cancelled | Stop preview producer and finish lifecycle |
+| Native Stop | Route by Thread/draft ID and invoke runtime cancellation |
+
+Only public response text goes into previews. Do not scrape terminal reasoning
+or split completed text into fake token updates.
+
+The current Codex transcript supplies completed public message blocks, not token
+deltas. It shows native Thinking between blocks and previews completed blocks
+before persisting them. True token streaming needs a delta-producing source.
+OpenCode's adapter must consume real public text deltas from SSE from the outset
+and use this same presentation layer.
+
+## Verification
+
+Verify Thinking, growing drafts, native Stop, final persistence without duplicates,
+menus, attachments, reactions, group fallback, and cleanup across cancellation and
+Worker/Gateway restarts. Synthetic deltas validate transport, not model streaming.
+
+References: Telegram Bot API `sendMessageDraft` and python-telegram-bot
+`Bot.send_message_draft`, verified 2026-12-14. SDK 22.8 exposes the draft API;
+`can_stop` / `keep_on_stop` are forwarded through `api_kwargs`.

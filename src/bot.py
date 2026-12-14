@@ -355,6 +355,11 @@ async def _on_stopped_generation(update: Update, context: ContextTypes.DEFAULT_T
         return
     from src import liveness
     chat_id = (payload.get("chat") or {}).get("id") or config.CHAT_ID
+    if config.CHAT_ID and chat_id != config.CHAT_ID:
+        return
+    sender = payload.get("from") or payload.get("user") or {}
+    if sender.get("id") and not auth_check(sender["id"]):
+        return
     topic_id = liveness.topic_for_stopped_draft(payload)
     cwd = projects.get_path(topic_id) if topic_id else None
     log.info("[abort] 原生停止 topic=%s cwd=%s", topic_id, cwd)
@@ -1239,9 +1244,10 @@ pending_typing: dict[int, asyncio.Task] = {}
 
 
 def start_typing(bot, chat_id: int, topic_id: int):
-    """为终端注入路径启动 typing。若已有任务，先取消再启新的（重置计时）。
-    私聊 Thread 模式不发：客户端会把“正在输入”显示成列表预览里闪动的蓝色长条，且列表已有状态灯。"""
+    """私聊用原生 Thinking 草稿；群聊保持 sendChatAction。"""
     if _private_thread_mode():
+        from src.telegram_ui import drafts
+        drafts.begin(bot, chat_id, topic_id)
         return
     old = pending_typing.pop(topic_id, None)
     if old and not old.done():
@@ -1256,6 +1262,8 @@ def stop_typing(topic_id: int):
     task = pending_typing.pop(topic_id, None)
     if task and not task.done():
         task.cancel()
+    from src.telegram_ui import drafts
+    drafts.stop(topic_id)
 
 
 async def _send_tg(message, text: str):
@@ -2133,7 +2141,7 @@ def create_app(
 
         if role == "runtime":
             asyncio.create_task(periodic_sync())
-        if role == "runtime" and config.CHAT_ID:
+        if config.CHAT_ID:
             from src import liveness
             asyncio.create_task(liveness.Monitor(application.bot, config.CHAT_ID).run())
         if role == "runtime":

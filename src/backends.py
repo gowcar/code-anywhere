@@ -338,7 +338,7 @@ messages. Current CLI uses item_completed; older rollouts use agent_message.
         return None
     if not text:
         return None
-    return {"type": role, "uuid": uid,
+    return {"type": role, "uuid": uid, "phase": item.get("phase"),
             "origin": {"kind": "human"} if role == "user" else {},
             "message": {"role": role, "content": text if role == "user" else [
                 {"type": "text", "text": text}]}}
