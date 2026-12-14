@@ -2054,32 +2054,34 @@ async def _drop_own_topic_edit(update: Update, context: ContextTypes.DEFAULT_TYP
             log.debug("[liveness] 删除改名系统消息失败: %s", exc)
 
 
-def create_app() -> Application:
+def create_app(*, token=None, request=None, get_updates_request=None) -> Application:
     # 网络健壮化：
     # 1. 显式 timeout 让单次请求不会无限挂
     # 2. 禁用 httpx keepalive 池 → 每次请求新建 TCP，避免"死连接被无限复用"导致 getUpdates 假死
     # 3. DC 故障转移 → 系统 DNS 解析到失效 Telegram IP 时自动换 IP 直连（见 src/tg_transport.py）
     # getUpdates 是 long-poll，用独立 client（跟普通 sendMessage 隔离，互不踩连接池）
-    import httpx
-    from src.tg_transport import build_request
+    if request is None or get_updates_request is None:
+        import httpx
+        from src.tg_transport import build_request
 
-    _no_keepalive = {"limits": httpx.Limits(max_keepalive_connections=0, max_connections=10)}
-
-    updates_req = build_request(
-        read_timeout=60, connect_timeout=15, pool_timeout=10,
-        httpx_kwargs=_no_keepalive,
-    )
-    default_req = build_request(
-        read_timeout=30, connect_timeout=15, pool_timeout=10,
-        httpx_kwargs=_no_keepalive,
-    )
+        _no_keepalive = {"limits": httpx.Limits(max_keepalive_connections=0, max_connections=10)}
+        if get_updates_request is None:
+            get_updates_request = build_request(
+                read_timeout=60, connect_timeout=15, pool_timeout=10,
+                httpx_kwargs=_no_keepalive,
+            )
+        if request is None:
+            request = build_request(
+                read_timeout=30, connect_timeout=15, pool_timeout=10,
+                httpx_kwargs=_no_keepalive,
+            )
 
     app = (
         Application.builder()
-        .token(BOT_TOKEN)
+        .token(token or BOT_TOKEN)
         .concurrent_updates(True)
-        .request(default_req)
-        .get_updates_request(updates_req)
+        .request(request)
+        .get_updates_request(get_updates_request)
         .build()
     )
 

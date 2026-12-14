@@ -100,10 +100,12 @@ class DedupeTests(unittest.TestCase):
             path = Path(directory) / "gateway.sqlite3"
             with UpdateDeduplicator(path) as dedupe:
                 self.assertTrue(dedupe.claim(9))
+                self.assertEqual(dedupe.status(9), "pending")
                 self.assertFalse(dedupe.claim(9, lease_seconds=60))
             with UpdateDeduplicator(path) as reopened:
                 self.assertTrue(reopened.claim(9, lease_seconds=0))
                 reopened.complete(9)
+                self.assertEqual(reopened.status(9), "complete")
 
     def test_release_allows_immediate_retry(self):
         with tempfile.TemporaryDirectory() as directory:
