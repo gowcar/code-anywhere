@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from telegram.ext import ApplicationHandlerStop
+from telegram.error import BadRequest
 
 from src.opencode.bridge import Bridge
 from src.opencode.store import Store
@@ -61,9 +62,17 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.client.messages = history
         await self.bridge.reconcile(self.thread)
         await self.bridge.reconcile(self.thread)
-        await self.event("session.text.ended", assistantMessageID="msg_answer", ordinal=1, text="completed offline")
+        await self.event("session.text.ended", assistantMessageID="msg_answer", ordinal=0, text="completed offline")
         self.assertEqual(self.bot.send_message.await_count, 1)
         self.assertEqual(self.bot.send_message.call_args.kwargs["text"], "completed offline")
+
+    async def test_offline_failure_is_recovered_and_live_overlap_is_deduplicated(self):
+        async def history(sid):
+            yield {"id": "msg_failure", "type": "idle", "outcome": "failed"}
+        self.client.messages = history
+        await self.bridge.reconcile(self.thread)
+        await self.bridge.event({"id": "evt_failure", "type": "session.execution.failed", "data": {"sessionID": "ses_test"}})
+        self.assertEqual(self.bot.send_message.await_count, 1)
 
     async def test_stop_cancels_pending_and_queued_inputs_without_resuming(self):
         self.store.enqueue("msg_local", "ses_test", {"text": "do work"})
@@ -93,3 +102,9 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         await self.bridge.callback(self.thread, query)
         self.client.request.assert_awaited_with("POST", "/api/session/ses_test/model",
                                               body={"model": {"id": "gpt", "providerID": "yard", "variant": "high"}})
+
+    async def test_expired_callback_answer_does_not_drop_authenticated_selection(self):
+        query = SimpleNamespace(data="oc:effort:high", answer=AsyncMock(side_effect=BadRequest("Query is too old")),
+                                edit_message_text=AsyncMock())
+        await self.bridge.callback(self.thread, query)
+        self.client.request.assert_awaited_once()

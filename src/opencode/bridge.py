@@ -59,8 +59,10 @@ class Bridge:
         return next((t for t in self.store.threads() if t["session_id"] == session_id), None)
 
     async def send(self, thread, text, **kwargs):
-        return await self.bot.send_message(chat_id=thread["chat_id"],
-                                           message_thread_id=thread["topic_id"], text=text, **kwargs)
+        message = await self.bot.send_message(chat_id=thread["chat_id"],
+                                              message_thread_id=thread["topic_id"], text=text, **kwargs)
+        log.info("OpenCode Telegram sent topic=%s message=%s", thread["topic_id"], message.message_id)
+        return message
 
     async def text(self, thread, text, key):
         for index, (rendered, plain) in enumerate(renderer.split_message(text)):
@@ -97,13 +99,17 @@ class Bridge:
             elif message["type"] == "assistant":
                 # Running text is a snapshot, not a delta; keep it in previews.
                 completed = bool(message.get("time", {}).get("completed"))
-                for ordinal, part in enumerate(message.get("content", [])):
+                # v2 uses an ordinal per text fragment, independently of
+                # reasoning/tool parts' positions in the message content array.
+                ordinal = 0
+                for part in message.get("content", []):
                     if part["type"] != "text":
                         continue
                     if completed:
                         await self.flush_text(thread, message["id"], ordinal, part["text"])
-                    else:
-                        self.buffers[(thread["session_id"], message["id"], ordinal)] = part["text"]
+                    ordinal += 1
+            elif message["type"] == "idle":
+                await self.terminal_notice(thread, message["id"], message["outcome"])
         info = await self.client.session(thread["session_id"])
         times = info.get("time", {})
         if times.get("busy", 0) > times.get("idle", 0):
@@ -183,11 +189,20 @@ class Bridge:
                     if key[0] == sid:
                         await self.flush_text(thread, key[1], key[2], text)
                 if kind != "session.execution.succeeded":
-                    text = "已停止。" if kind.endswith("interrupted") else "OpenCode 执行失败，请检查 /status 或服务日志。"
-                    await self.text(thread, text, f"{sid}:{event['id']}:terminal")
+                    # Upstream derives the durable idle message ID from the
+                    # execution event ID. Reconciliation uses the same receipt.
+                    if data.get("reason") != "shutdown":
+                        message_id = event["id"].replace("evt_", "msg_", 1)
+                        await self.terminal_notice(thread, message_id, "interrupted" if kind.endswith("interrupted") else "failed")
             elif kind == "session.tool.called":
                 await renderer.send_ephemeral(self.bot, thread["chat_id"], "⚙️ OpenCode 正在调用工具",
                                                message_thread_id=tid)
+
+    async def terminal_notice(self, thread, message_id, outcome):
+        if outcome == "succeeded":
+            return
+        text = "已停止。" if outcome == "interrupted" else "OpenCode 执行失败，请检查 /status 或服务日志。"
+        await self.text(thread, text, f"{thread['session_id']}:{message_id}:terminal")
 
     async def pending_permissions(self, thread):
         result = await self.client.request("GET", f"/api/session/{thread['session_id']}/permission")
@@ -340,7 +355,14 @@ class Bridge:
         self.albums[key] = asyncio.create_task(flush())
 
     async def callback(self, thread, query):
-        await query.answer()
+        try:
+            await query.answer()
+        except BadRequest as exc:
+            # A valid queued update may outlive Telegram's callback-answer
+            # window. Its authenticated selection still needs to be applied.
+            reason = str(exc).lower()
+            if "query is too old" not in reason and "query id is invalid" not in reason:
+                raise
         fields = (query.data or "").split(":")
         if len(fields) != 3 or fields[0] != "oc":
             return
