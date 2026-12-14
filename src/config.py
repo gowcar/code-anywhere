@@ -32,6 +32,9 @@ BOT_PORT = int(os.getenv("BOT_PORT", "5000"))
 
 # Guardian / multi-process IPC
 GUARDIAN_THREAD_ID: int | None = int(os.getenv("GUARDIAN_THREAD_ID", "0")) or None
+GUARDIAN_WORKSPACE = Path(
+    os.getenv("GUARDIAN_WORKSPACE", str(Path.home() / "workspace" / "guardian"))
+).expanduser()
 IPC_DIR = Path(
     os.getenv("CODE_ANYWHERE_IPC_DIR", str(Path.home() / ".local" / "run" / "code-anywhere"))
 )

@@ -2054,7 +2054,15 @@ async def _drop_own_topic_edit(update: Update, context: ContextTypes.DEFAULT_TYP
             log.debug("[liveness] 删除改名系统消息失败: %s", exc)
 
 
-def create_app(*, token=None, request=None, get_updates_request=None) -> Application:
+def create_app(
+    *,
+    token=None,
+    request=None,
+    get_updates_request=None,
+    role: str = "runtime",
+) -> Application:
+    if role not in {"runtime", "guardian"}:
+        raise ValueError("role must be runtime or guardian")
     # 网络健壮化：
     # 1. 显式 timeout 让单次请求不会无限挂
     # 2. 禁用 httpx keepalive 池 → 每次请求新建 TCP，避免"死连接被无限复用"导致 getUpdates 假死
@@ -2101,8 +2109,9 @@ def create_app(*, token=None, request=None, get_updates_request=None) -> Applica
             BotCommand("trust", "项目信任开关"),
             BotCommand("whoami", "你的 ID"),
         ])
-        # 如果已有 CHAT_ID，启动时同步 + 定时同步
-        if config.CHAT_ID:
+        # Runtime owns project discovery/recovery. Guardian is intentionally
+        # isolated and only serves its pre-bound management workspace.
+        if role == "runtime" and config.CHAT_ID:
             await ensure_builtin_projects(application.bot, config.CHAT_ID)
             await sync_all_projects(application.bot, config.CHAT_ID)
             # sync 完成后再 recover，确保新绑定的项目也能恢复终端会话
@@ -2118,12 +2127,14 @@ def create_app(*, token=None, request=None, get_updates_request=None) -> Applica
                     from src.api_server import _recover_active_sessions
                     await _recover_active_sessions()
 
-        asyncio.create_task(periodic_sync())
-        if config.CHAT_ID:
+        if role == "runtime":
+            asyncio.create_task(periodic_sync())
+        if role == "runtime" and config.CHAT_ID:
             from src import liveness
             asyncio.create_task(liveness.Monitor(application.bot, config.CHAT_ID).run())
-        from src import browser_pool
-        asyncio.create_task(browser_pool.monitor())
+        if role == "runtime":
+            from src import browser_pool
+            asyncio.create_task(browser_pool.monitor())
     app.post_init = post_init
 
     app.add_handler(CommandHandler("model", cmd_model))
