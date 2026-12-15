@@ -1,0 +1,17 @@
+[Unit]
+Description=Code Anywhere long-lived OpenCode Thread gateway
+After=network-online.target code-anywhere-opencode-work.service
+Wants=network-online.target code-anywhere-opencode-work.service
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT_ROOT@
+ExecStart=@PYTHON@ -m src.opencode.thread_server --config @CONFIG@
+Restart=on-failure
+RestartSec=2
+KillMode=control-group
+TimeoutStopSec=15
+UMask=0077
+
+[Install]
+WantedBy=default.target

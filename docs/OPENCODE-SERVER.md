@@ -3,11 +3,12 @@
 Code Anywhere integrates the upstream OpenCode engine; it is an independent
 project and is not affiliated with the OpenCode team.
 
-This first deployment serves one work user, with an opt-in Telegram Topic.
+This deployment serves one work user, with durable Thread-to-Telegram bindings.
 Existing Claude/Codex Topics and the independent Guardian remain available.
 OpenCode owns sessions, tools, provider credentials, model selection, and WebUI.
 Code Anywhere owns the durable Topic binding, input outbox, Telegram delivery
-receipts, and the Gateway channel adapter.
+receipts, stable Thread identity and background session rotation. See
+[Thread lifecycle and project wizard](THREAD-LIFECYCLE.md).
 
 ## Current entrances
 
@@ -16,10 +17,13 @@ receipts, and the Gateway channel adapter.
 | External Web/CLI | `https://work-ca.sxf.im` | Live; valid TLS; authenticated; browser and CLI tested |
 | Internal Web/CLI | `https://code.buddy.test.shopee.io` | Private DNS; user-managed test/sg90 ALB; trusted HTTPS and authenticated API verified |
 | Telegram | `Work Code Anywhere · OpenCode` | Topic 28286, live |
-| Native HTTP Web/API | `http://10.71.1.34:8000` | OpenCode itself; authenticated API; local and test ALB ingress checks pass |
+| Telegram misc | `misc · SuuntoLive 1.0.25 广播发现失败 · OpenCode` | Automatically synchronized Thread Topic |
+| Thread Web/API | `http://10.71.1.34:8000` | Stable identities; native UI forwarded unchanged |
+| Native upstream | `http://127.0.0.1:19458` | Local engine behind the Thread gateway |
 
 The active pilot session is `ses_work_ca_20261214`. Web, CLI, and Telegram use
-this same session. Open Web Home and select **Work Code Anywhere**; the browser
+this stable public identity; the native session behind it may rotate. Open Web
+Home and select **Work Code Anywhere**; the browser
 session route is `/server/aHR0cHM6Ly93b3JrLWNhLnN4Zi5pbQ/session/ses_work_ca_20261214`.
 
 Web login: choose **Use password**, enter the server address and the protected
@@ -45,6 +49,7 @@ internal private DNS -> test/sg90 ALB (TLS) -> myserver 10.71.1.34:8000 HTTP
 external DNS A -> HK Caddy 149.104.29.42 -> WireGuard 10.88.0.4:19452 -> 8000
 Telegram Gateway -> compatibility Runtime + opt-in OpenCode adapter -> 8000
                  -> independent Guardian (native CLI, separate process/state)
+8000 Thread HTTP/SSE gateway -> native engine 127.0.0.1:19458
 ```
 
 External DNS is DNS-only at Cloudflare; TLS terminates on the existing HK proxy.
@@ -55,7 +60,7 @@ OpenCode session content remain in the per-user runtime directory.
 The current private domain is `code.buddy.test.shopee.io`. The user created
 its test/sg90 Private WAN ALB listener (493159); TLS terminates there using
 `wildcard.nonlive.buddy-shopee-io.api.ISRG`. The backend is plain HTTP directly
-to native OpenCode at `10.71.1.34:8000`. Private DNS resolves through
+to the Thread gateway at `10.71.1.34:8000`. Private DNS resolves through
 `tigs2lpd.nlb.sgw.shopee.io`; public DNS returns NXDOMAIN. DNS and ALB changes
 remain owned by the user. Earlier live/SG7/SG10 reachability failures do not
 represent the current working test ingress.
@@ -98,7 +103,7 @@ This is the v2 package/API (`@opencode/cli`, `/api/*`), not the retired v1 API.
 ```sh
 .venv/bin/python scripts/setup-opencode.py \
   --workspace /path/to/work-project \
-  --hostname 10.71.1.34 --port 8000 \
+  --hostname 127.0.0.1 --port 19458 \
   --base-url https://your-provider.example/v1 \
   --model gpt-6.1-sol --api-key-env YOUR_PROVIDER_KEY --start
 ```
@@ -109,7 +114,8 @@ before replacement. `--start` enables/restarts only the independent OpenCode uni
 The unit retains the install shell's tool PATH so Node/npm/uv/SMC remain usable.
 Deployment paths currently cannot contain whitespace, quotes, or percent signs.
 The bind address must be a literal IP; omitted bind flags keep the generic
-loopback defaults `127.0.0.1:4096`.
+loopback defaults `127.0.0.1:4096`. The current installation also has a native
+`50-threads.conf` port override; preserve it when updating the base unit.
 
 Runtime state: `~/.local/share/code-anywhere/opencode/work/`, mode 0700, with
 separate config/data/state/cache directories. The SQLite native database is
@@ -129,11 +135,15 @@ Environment=CODE_ANYWHERE_OPENCODE_INTERNAL_URL=https://your-private-domain
 ```
 
 Restart only Runtime after adding the drop-in. Guardian does not load this adapter.
-Bindings are explicit rows in the control database (`src/opencode/store.py`);
-only bound Topics are intercepted. Create a native session at the intended
-directory and bind its ID to a newly created Topic. Do not bind an existing
-Guardian/CLI Topic or silently migrate its history. `Store.bind` refuses an
-existing binding or duplicate session ID.
+Only bound Topics are intercepted. Guardian `/new` creates a directory under
+`~/workspace`, recon, a verified first session, a logical Thread and a new Topic
+through buttons. Native root sessions created under configured project roots
+are adopted by the gateway; Runtime discovers and binds missing Thread Topics.
+Imported history is marked as already delivered before binding. Do not bind an
+existing Guardian/CLI Topic or silently migrate its history. `Store.bind` refuses
+an existing binding or duplicate session ID. The owner-only gateway config is
+`~/.config/code-anywhere/threads.json`; the wizard uses `projects.json` beside it.
+Neither is a Guardian startup dependency. See [deployment details](THREAD-LIFECYCLE.md#deployment-and-compatibility).
 
 Ingress profile files are in `provision/opencode/`. `myserver.conf` is included
 inside OpenResty's `http` block, with `opencode-proxy.inc`. `work-ca.caddy` is
@@ -168,8 +178,7 @@ before reload; internal port 80 redirects to the active HTTPS ingress.
 ## Operations, backup, rollback
 
 ```sh
-systemctl --user status code-anywhere-opencode-work code-anywhere-runtime
-systemctl status code-anywhere-opencode-internal
+systemctl --user status code-anywhere-opencode-work code-anywhere-opencode-threads code-anywhere-runtime
 journalctl --user -u code-anywhere-opencode-work -n 40 --no-pager
 tail -40 logs/runtime-worker.log
 ```
@@ -177,7 +186,7 @@ tail -40 logs/runtime-worker.log
 Native logs are inside the private runtime directory at `data/opencode/log/`.
 Do not dump the secret environment or full configuration/model API responses.
 
-At idle, snapshot both SQLite databases and all configured workspaces:
+At idle, snapshot native/control SQLite databases and configured workspaces:
 
 ```sh
 .venv/bin/python scripts/backup-opencode.py --workspace /path/to/work-project
@@ -189,6 +198,12 @@ workspace file copy. Restore with the engine/adapter stopped: `native-data/` to
 `data/opencode/`, native DB to `data/opencode/opencode.db`, control DB to its configured path, config/env/password
 to the runtime root, and workspaces to their original paths. Preserve 0600/0700.
 Never overwrite a running SQLite DB or copy only its live `.db` without WAL.
+For Thread deployments, additionally snapshot
+`~/.local/state/code-anywhere/opencode-threads.sqlite3` and
+`project-wizards.sqlite3` with SQLite online backup, and retain owner-only
+`threads.json`/`projects.json`. The historical helper above predates these two
+databases and does not include them. Restore their active pointers, input queues
+and creation receipts together with the corresponding native sessions.
 
 To disable the pilot, remove its Runtime drop-in and restart only Runtime, then
 stop OpenCode and the private HTTPS unit if desired. Existing native sessions,
@@ -196,5 +211,6 @@ workspace, and control DB remain on disk. HK's dedicated Caddy import/site can b
 removed and validated/reloaded independently. Guardian/Gateway stay operational.
 Restore or deletion of user data requires its own authorization.
 
-Acceptance evidence and outstanding platform approval are recorded in the local
-Project Context, `recon/wiki/opencode-delivery-20261214.md`.
+Current acceptance and rollback are recorded in Guardian local Project Context,
+`recon/wiki/opencode-long-lived-threads-20261216.md`. The original engine rollout
+is documented in `recon/wiki/opencode-delivery-20261214.md`.

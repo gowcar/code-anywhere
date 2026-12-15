@@ -14,7 +14,9 @@ with tools denied, and probes the selected model. Only a verified idle successor
 can become active. The pointer and generation states switch in one transaction.
 User inputs accepted during preparation stay in SQLite and go to the successor.
 Preparation failure preserves the old active session. Stop cancels pending
-inputs; retries preserve message IDs and assigned destinations.
+inputs; retries preserve message IDs and assigned destinations. Temporary
+handoff failures retry automatically with exponential backoff capped at fifteen
+minutes; a reconnected computer does not require manually re-enabling rotation.
 
 The predecessor then gets an archive notice and a link to the current Thread,
 plus instructions to direct subsequent visitors there. Tools are denied and the
@@ -23,9 +25,13 @@ live route. Slow archive housekeeping cannot block new user messages. Combined
 history, export, volatile SSE and durable log sequence numbers span generations;
 internal probes/checkpoints do not appear as conversation messages. Fresh model
 context comes from the external brain, rather than the entire historical chat.
+SSE comment heartbeats keep idle connections alive even when internal events
+are filtered; they do not fabricate model output.
 
 A checkpoint with unfinished authorized work schedules continuation after
-cutover. A waiting conversation remains waiting. Checkpoints preserve completed
+cutover only if no newer user input or Stop supersedes it. This also applies
+when the newer input was already delivered during archive cleanup. A waiting
+conversation remains waiting. Checkpoints preserve completed
 answers, outstanding questions, user decisions, limits and the next action.
 Node projects keep their authoritative checkpoint on the granted computer via
 `node_config`; an offline computer causes handoff to stop safely without retiring
