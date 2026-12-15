@@ -14,7 +14,7 @@ receipts, and the Gateway channel adapter.
 | Entrance | Address | State |
 | --- | --- | --- |
 | External Web/CLI | `https://work-ca.sxf.im` | Live; valid TLS; authenticated; browser and CLI tested |
-| Internal Web/CLI | `https://codeanywhere.buddy.shopee.io` | Private A exists; HTTPS unavailable; private ALB replacement under review |
+| Internal Web/CLI | `https://codeanywhere.buddy.shopee.io` | Live; private A directly to myserver; existing CertMS wildcard installed in OpenResty |
 | Telegram | `Work Code Anywhere · OpenCode` | Topic 28286, live |
 | Engine API | `http://127.0.0.1:4096/api` | Loopback only |
 
@@ -41,7 +41,7 @@ Other CLI-specific commands remain available in the native clients.
 ## Topology and failure boundaries
 
 ```text
-internal DNS private A -> myserver 10.71.1.34 (HTTPS pending)
+internal DNS private A -> myserver 10.71.1.34:443 OpenResty -> loopback 4096
 external DNS A -> HK Caddy 149.104.29.42 -> WireGuard 10.88.0.4:19452 -> 4096
 Telegram Gateway -> compatibility Runtime + opt-in OpenCode adapter -> 4096
                  -> independent Guardian (native CLI, separate process/state)
@@ -52,26 +52,38 @@ It forwards WebUI, API, SSE, and WebSocket traffic to the same engine on myserve
 There is no second OpenCode/session database on HK. Provider credentials and
 OpenCode session content remain in the per-user runtime directory.
 
-The private HTTPS design is being corrected to follow the existing
-`mcp.buddy.shopee.io` deployment: private DNS CNAME to a company Private WAN ALB,
-with TLS terminated using the managed `wildcard.live.buddy-shopee-io.api.ISRG`
-certificate. Its SAN covers `*.buddy.shopee.io`; CertMS private keys stay on the
-managed ingress. The MCP precedent used certificate request SWP-11961485,
-private domain group SWP-12031288, listener SWP-12031361, and private DNS records
-SWP-12032942. Both private CNAME records and the HTTPS listener were read back
-from the platform on 2026-12-15; the domain has no public DNS records.
+The private domain keeps its A record directly to myserver. On 2026-12-15 the
+user confirmed that this ingress must use local TLS rather than ALB. The
+existing `wildcard.live.buddy-shopee-io.api.ISRG` certificate was downloaded
+through the authorized CertMS portal and installed into OpenResty. Its SAN
+covers `*.buddy.shopee.io`; the current certificate expires on 2027-01-11.
+The certificate/key match, trusted HTTPS, WebUI and shared-session API have
+passed verification. Unauthenticated API access returns 401.
 
-For OpenCode, ALB origin connectivity, a suitable SERVER target and the listener
-must be validated and approved before replacing the current direct A record
-with private ALB CNAME records. No replacement listener or DNS change has been
-submitted yet. SSE and WebSocket behavior also require end-to-end validation.
+Root-owned deployment files are `/etc/code-anywhere/tls/internal/ssl.chain.crt`
+and `server.key`; the directory is 0700 and the key 0600. No key belongs in Git,
+logs or Telegram attachments. The downloaded package and protected source copy
+remain under `~/.local/share/code-anywhere/tls/internal/` (0700/0600).
+
+No ALB listener or ALB ticket was created. The temporary ALB origin on port
+19453 was removed. The MCP service uses ALB, but that deployment is separate
+from this directly addressed server.
 
 The previous public ACME challenge delegation request SWP-13011341 is CANCELLED.
 `code-anywhere-opencode-dns.timer` and `code-anywhere-opencode-internal.service`
 have been stopped and disabled. Their Caddy/ACME templates remain historical
 assets and must not be enabled for this corrected plan. The independent
-`scripts/opencode-check-internal.py` can still verify normal CA trust, hostname,
-WebUI and the shared session after the replacement ingress is deployed.
+`scripts/opencode-check-internal.py` verifies normal CA trust, hostname,
+WebUI and the shared session on the current OpenResty ingress.
+
+CertMS auto-renew is enabled for the managed certificate. That renews the
+platform copy; it does not update these local files. Local automatic certificate
+delivery is not installed yet. The official Scertms procedure requires an SGW
+S3 access configuration and downloads all certificates, so it must not be
+installed with guessed credentials or presented as configured. Coordinate a
+supported scoped delivery method before relying on unattended renewal.
+For a manual update, download this same certificate via CertMS, verify its SAN,
+validity and key match, stage the new pair, run `nginx -t`, and reload OpenResty.
 
 ## Install/reconfigure the runtime
 
@@ -124,7 +136,7 @@ plus `dns.providers.cloudflare`.
 The custom binary SHA-256 is
 `a0f60a78aee2630708dafb10f724505a0b49f4c1a1125713643303263784a9fa`.
 Secret environment and state stay outside Git. Validate proxy configuration
-before reload; the current internal port 80 redirect has no ready HTTPS target.
+before reload; internal port 80 redirects to the active HTTPS ingress.
 
 ## Delivery/recovery behavior
 
