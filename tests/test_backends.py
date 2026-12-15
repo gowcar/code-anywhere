@@ -277,6 +277,24 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await backends.codex_transcript('%2', '/a'), ('right', str(path)))
             self.assertIsNone(await backends.codex_transcript('%2', '/wrong'))
 
+    async def test_rollout_ignores_previous_session_still_open_for_reading(self):
+        old, new = [Path(self.temp.name) / f'rollout-{name}.jsonl' for name in ('old', 'new')]
+        for path, sid in ((old, 'old'), (new, 'new')):
+            path.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': sid, 'cwd': '/a'}}) + '\n')
+        files = f'f10\nar\nn{old}\nf20\nau\nn{new}'
+        with patch.object(backends, 'pane_processes', AsyncMock(return_value=['123'])), \
+             patch.object(backends, 'command', AsyncMock(return_value=files)):
+            self.assertEqual(await backends.codex_transcript('%2', '/a'), ('new', str(new)))
+
+    async def test_multiple_writable_main_rollouts_are_ambiguous(self):
+        paths = [Path(self.temp.name) / f'rollout-{name}.jsonl' for name in ('one', 'two')]
+        for path in paths:
+            path.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': path.stem, 'cwd': '/a'}}) + '\n')
+        files = '\n'.join(f'f{index}\naw\nn{path}' for index, path in enumerate(paths, 10))
+        with patch.object(backends, 'pane_processes', AsyncMock(return_value=['123'])), \
+             patch.object(backends, 'command', AsyncMock(return_value=files)):
+            self.assertIsNone(await backends.codex_transcript('%2', '/a'))
+
     async def test_partial_utf8_line_and_duplicate_message_sent_once(self):
         cwd = self.temp.name; backends.set_backend(cwd, 'codex')
         api_server.terminal_sessions['sid'] = {'cwd': cwd, 'backend': 'codex'}

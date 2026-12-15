@@ -126,15 +126,26 @@ item_completed events. lsof is present on the supported macOS host.
 """
     for pid in await pane_processes(pane, "codex"):
         try:
-            files = await command(procinfo.LSOF, "-a", "-p", pid, "-Fn")
+            files = await command(procinfo.LSOF, "-a", "-p", pid, "-Ffan")
+            candidates = set()
+            access = None
             for line in files.splitlines():
+                if line.startswith("f"):
+                    access = None
+                elif line.startswith("a"):
+                    access = line[1:]
                 if not line.startswith("n") or not line.endswith(".jsonl"):
                     continue
+                if access not in {None, "w", "u"}:
+                    continue  # /new may leave the previous rollout open for reading
                 path = Path(line[1:])
                 if not path.name.startswith("rollout-"):
                     continue
-                with path.open() as f:
-                    meta = json.loads(f.readline())
+                try:
+                    with path.open() as f:
+                        meta = json.loads(f.readline())
+                except (OSError, ValueError):
+                    continue
                 payload = meta.get("payload", {})
                 if meta.get("type") != "session_meta" or not payload.get("cwd"):
                     continue
@@ -151,7 +162,9 @@ item_completed events. lsof is present on the supported macOS host.
                 if matches:
                     sid = payload.get("id") or payload.get("session_id")
                     if sid:
-                        return sid, str(path)
+                        candidates.add((sid, str(path)))
+            if len(candidates) == 1:
+                return candidates.pop()
         except (OSError, ValueError, RuntimeError, asyncio.TimeoutError):
             continue
     return None

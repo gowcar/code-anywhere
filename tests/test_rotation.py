@@ -59,6 +59,35 @@ class RotationTests(unittest.IsolatedAsyncioTestCase):
         self.clear.assert_awaited_once()
         self.assertEqual(self.inject.await_count, 1)               # 只有交接那一条
 
+    async def test_codex_rotation_registers_successor_without_waiting_for_user_input(self):
+        from src import api_server
+        for _ in range(3):
+            rotation.on_compaction('sid')
+        await self.turn_end()
+        order = []
+        offsets = {'/old-rollout': 123}
+        def snapshot():
+            order.append('snapshot')
+            return offsets
+        async def clear(cwd):
+            order.append('clear')
+            return True, '/new'
+        async def inject(*args):
+            order.append('continue')
+        async def register(*args, **kwargs):
+            order.append('watch')
+            self.assertEqual(kwargs['start_offsets'], offsets)
+            return True
+        with self.reply('交接完成：继续'), \
+             patch.object(bot.backends, 'get_backend', return_value='codex'), \
+             patch.object(bot.backends, 'codex_transcript_offsets', side_effect=snapshot), \
+             patch.object(bot, 'clear_session', side_effect=clear), \
+             patch.object(bot, '_inject_tmux', side_effect=inject), \
+             patch.object(api_server, 'register_pane_watcher', side_effect=register) as watch:
+            await self.turn_end()
+        self.assertEqual(order, ['snapshot', 'clear', 'continue', 'watch'])
+        watch.assert_awaited_once_with('%9', '/w', start_offsets=offsets)
+
     async def test_handoff_not_done_retries_once_then_waits_for_next_compaction(self):
         for _ in range(3):
             rotation.on_compaction("sid")

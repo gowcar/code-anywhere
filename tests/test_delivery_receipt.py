@@ -1,4 +1,4 @@
-"""投递签收：会话日志里没出现用户原文就提醒（Codex 开 Goal 时曾吞掉用户消息）。"""
+"""Receipts follow native session changes without claiming a timeout proves loss."""
 import asyncio
 import json
 import tempfile
@@ -24,10 +24,14 @@ class ReceiptTests(unittest.TestCase):
         self.offset = self.path.stat().st_size
         self.message = SimpleNamespace(message_thread_id=4704, reply_text=AsyncMock())
 
-    def run_confirm(self, text, screen=""):
+    def run_confirm(self, text, screen="", **kwargs):
+        now = [0.0]
+        async def advance(seconds):
+            now[0] += seconds
         with patch.object(bot, "RECEIPT_IDLE_WAIT", 1.5), patch.object(bot, "_capture_pane", AsyncMock(return_value=screen)), \
-             patch.object(bot.asyncio, "sleep", AsyncMock()):
-            asyncio.run(bot._confirm_delivery(self.message, "%39", "/w", text, str(self.path), self.offset))
+             patch.object(bot.asyncio, "sleep", side_effect=advance), \
+             patch.object(bot.time, "time", side_effect=lambda: now[0]):
+            asyncio.run(bot._confirm_delivery(self.message, "%39", "/w", text, str(self.path), self.offset, **kwargs))
 
     def test_received_message_is_silent(self):
         with self.path.open("a") as f:
@@ -35,11 +39,39 @@ class ReceiptTests(unittest.TestCase):
         self.run_confirm("@.attachments/a.jpg\n后面带个💟的图标是啥意思")
         self.message.reply_text.assert_not_awaited()
 
-    def test_swallowed_message_is_reported(self):
+    def test_missing_receipt_is_reported_as_unconfirmed_without_resend(self):
         with self.path.open("a") as f:   # Goal 续跑把这一轮的输入换掉了
             f.write(codex_user("<codex_internal_context source=\"goal\">Continue working</codex_internal_context>"))
         self.run_confirm("@.attachments/a.jpg\n后面带个💟的图标是啥意思")
-        self.assertIn("没有进入会话", self.message.reply_text.await_args.args[0])
+        notice = self.message.reply_text.await_args.args[0]
+        self.assertIn("暂未确认", notice)
+        self.assertIn("不要立即重发", notice)
+        self.assertNotIn("会话没收到", notice)
+
+    def test_codex_receipt_follows_new_rollout_and_rebinds_from_pre_send_offset(self):
+        from src import api_server
+        new_log = Path(self.temp.name) / 'rollout-new.jsonl'
+        new_log.write_text(codex_user('历史消息'))
+        offsets = {str(self.path.resolve()): self.offset, str(new_log.resolve()): new_log.stat().st_size}
+        with new_log.open('a') as f:
+            f.write(codex_user('压缩后还会换新会话吗'))
+        register = AsyncMock(return_value=True)
+        with patch.object(bot.backends, 'codex_transcript', AsyncMock(return_value=('new', str(new_log)))), \
+             patch.dict(api_server.terminal_sessions, {}, clear=True), \
+             patch.object(api_server, 'register_pane_watcher', register):
+            self.run_confirm('压缩后还会换新会话吗', codex_offsets=offsets)
+        self.message.reply_text.assert_not_awaited()
+        register.assert_awaited_once_with('%39', '/w', start_offsets=offsets)
+
+    def test_codex_historical_copy_in_reopened_rollout_is_not_a_receipt(self):
+        from src import api_server
+        new_log = Path(self.temp.name) / 'rollout-reopened.jsonl'
+        new_log.write_text(codex_user('重复的提问'))
+        offsets = {str(new_log.resolve()): new_log.stat().st_size}
+        with patch.object(bot.backends, 'codex_transcript', AsyncMock(return_value=('new', str(new_log)))), \
+             patch.dict(api_server.terminal_sessions, {'new': {'tmux_pane': '%39'}}, clear=True):
+            self.run_confirm('重复的提问', codex_offsets=offsets)
+        self.assertIn('暂未确认', self.message.reply_text.await_args.args[0])
 
     def test_text_left_in_composer_is_reported(self):
         self.run_confirm("帮我看看日志", screen="› 帮我看看日志")
@@ -67,7 +99,7 @@ class ReceiptTests(unittest.TestCase):
     def test_sent_message_in_history_is_not_called_left_in_composer(self):
         screen = "❯ 帮我看看日志\n\n● 好的，我看一下\n" + "─" * 40 + "\n❯ \n" + "─" * 40 + "\n  bypass permissions on"
         self.run_confirm("帮我看看日志", screen=screen)
-        self.assertIn("没有进入会话", self.message.reply_text.await_args.args[0])
+        self.assertIn("暂未确认", self.message.reply_text.await_args.args[0])
 
     def test_sync_rebinds_when_pane_tag_points_to_new_session(self):
         from src import api_server

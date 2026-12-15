@@ -100,6 +100,7 @@ async def on_turn_end(session_id: str, cwd: str, topic_id: int | None, pane: str
         log.info("[rotation] %s 交接未完成（attempts=%s）", session_id[:8], item["attempts"])
         return
     keep_going = "继续" in reply.split(DONE_WORD, 1)[1][:10]
+    codex_offsets = backends.codex_transcript_offsets() if keep_going and backends.get_backend(cwd) == "codex" else None
     ok, detail = await bot.clear_session(cwd)
     state.pop(session_id, None)
     _save(state)
@@ -111,6 +112,10 @@ async def on_turn_end(session_id: str, cwd: str, topic_id: int | None, pane: str
         new_pane = await bot._find_pane_for_project(cwd) or pane
         async with bot._project_locks.setdefault(cwd, asyncio.Lock()):
             await bot._inject_tmux(new_pane, CONTINUE_TEXT)
+            if codex_offsets is not None:
+                from src.api_server import register_pane_watcher
+                if not await register_pane_watcher(new_pane, cwd, start_offsets=codex_offsets):
+                    log.warning("[rotation] new Codex transcript not yet available pane=%s", new_pane)
     if topic_id and bot.config.CHAT_ID:
         try:
             from src.api_server import _bot
