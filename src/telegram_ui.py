@@ -80,20 +80,6 @@ class PrivateDrafts:
         if task:
             await asyncio.gather(task, return_exceptions=True)
 
-    async def preview(self, bot, chat_id: int, topic_id: int, text: str) -> None:
-        """Preview a complete public CLI block without inventing token deltas."""
-        await self.pause(topic_id)
-        if chat_id <= 0:
-            return
-        try:
-            await bot.send_message_draft(
-                chat_id=chat_id, message_thread_id=topic_id,
-                draft_id=new_draft_id(topic_id),
-                text=preview_tail(text), api_kwargs={"can_stop": False},
-            )
-        except Exception:
-            log.debug("Draft preview unavailable topic=%s", topic_id, exc_info=True)
-
     async def close(self) -> None:
         tasks = [task for tid in list(self.turns) if (task := self.stop(tid))]
         if tasks:

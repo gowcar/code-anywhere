@@ -63,7 +63,6 @@ class PrivateDraftTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_group_chats_keep_existing_card_fallback(self):
         self.assertFalse(self.presenter.begin(self.bot, -100, 7))
-        await self.presenter.preview(self.bot, -100, 7, "hello")
         self.bot.send_message_draft.assert_not_awaited()
 
     async def test_guardian_starts_the_same_liveness_monitor_as_runtime(self):

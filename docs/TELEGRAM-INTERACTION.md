@@ -34,8 +34,9 @@ Only public response text goes into previews. Do not scrape terminal reasoning
 or split completed text into fake token updates.
 
 The current Codex transcript supplies completed public message blocks, not token
-deltas. It shows native Thinking between blocks and previews completed blocks
-before persisting them. True token streaming needs a delta-producing source.
+deltas. It shows native Thinking between blocks and sends completed blocks only
+as persistent messages. Do not repeat them as temporary text drafts: users see
+two copies and then one disappears. True token streaming needs a delta-producing source.
 OpenCode's adapter must consume real public text deltas from SSE from the outset
 and use this same presentation layer.
 

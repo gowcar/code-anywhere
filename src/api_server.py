@@ -989,7 +989,7 @@ async def _watch_transcript(session_id: str, path: str, topic_id: int, chat_id: 
                                 text = block.get("text", "").strip()
                                 if text:
                                     from src.telegram_ui import drafts
-                                    await drafts.preview(_bot, chat_id, topic_id, text)
+                                    await drafts.pause(topic_id)
                                     liveness.note_activity(topic_id)  # 状态卡之后有了正式回复
                                     from src.image_delivery import send_linked_attachments
                                     await send_linked_attachments(

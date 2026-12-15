@@ -312,6 +312,35 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('你好', api_server._bot.send_message.call_args.kwargs['text'])
         self.assertEqual(len(api_server._event_replay['sid']), 1)
 
+    async def test_completed_cli_reply_is_not_repeated_as_a_disappearing_draft(self):
+        from src.telegram_ui import PrivateDrafts
+        presenter = PrivateDrafts()
+        api_server._bot.send_message_draft = AsyncMock()
+        cwd = self.temp.name; backends.set_backend(cwd, 'codex')
+        api_server.terminal_sessions['sid'] = {'cwd': cwd, 'backend': 'codex'}
+        path = Path(cwd) / 'rollout.jsonl'
+        text = '这是一条完整的正式答复'
+        path.write_text(json.dumps(item('AgentMessage', text), ensure_ascii=False) + '\n')
+        with patch('src.telegram_ui.drafts', presenter):
+            presenter.begin(api_server._bot, 34, 12)
+            await asyncio.sleep(0)
+            task = asyncio.create_task(api_server._watch_transcript('sid', str(path), 12, 34, start_pos=0))
+            try:
+                for _ in range(30):
+                    if api_server._bot.send_message.await_count:
+                        break
+                    await asyncio.sleep(.05)
+                api_server._bot.send_message.assert_awaited_once()
+                self.assertIn(text, api_server._bot.send_message.call_args.kwargs['text'])
+                self.assertTrue(api_server._bot.send_message_draft.await_count)
+                self.assertTrue(all(call.kwargs['text'] == ''
+                                    for call in api_server._bot.send_message_draft.await_args_list))
+                self.assertNotIn(12, presenter.turns)
+            finally:
+                task.cancel()
+                await task
+                await presenter.close()
+
     async def test_codex_async_question_becomes_buttons_and_answer_message(self):
         cwd = self.temp.name; backends.set_backend(cwd, 'codex')
         api_server.terminal_sessions['sid'] = {'cwd': cwd, 'backend': 'codex', 'tmux_pane': '%9'}
