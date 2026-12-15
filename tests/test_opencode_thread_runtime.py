@@ -38,6 +38,7 @@ class Native:
         self.archive_fails = False
         self.user_prompts = []
         self.running_jobs = []
+        self.continue_work = False
         self.interrupt = AsyncMock()
 
     async def session(self, sid):
@@ -68,7 +69,8 @@ class Native:
         if path.endswith('/generate'):
             if 'CA_HANDOFF:' in body['prompt']:
                 marker = re.search(r'CA_HANDOFF:[a-f0-9]+', body['prompt'])[0]
-                text = marker + ':IDLE\n## Current objective\n' + 'Preserve the acceptance objective and all user constraints. ' * 3
+                state = ':CONTINUE' if self.continue_work else ':IDLE'
+                text = marker + state + '\n## Current objective\n' + 'Preserve the acceptance objective and all user constraints. ' * 3
                 return {'data': {'text': text}}
             return {'data': {'text': 'not ready' if self.ready_fails else body['prompt'].split('replying exactly: ')[1]}}
         if method == 'POST' and path.endswith(('/model', '/agent')):
@@ -262,3 +264,53 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         current = self.store.by_id(self.thread['id'])
         self.assertNotEqual(current['active_sid'], 'ses_old')
         self.assertEqual(current['failures'], 0)
+
+    async def test_unfinished_work_continues_once_when_no_new_user_input_arrives(self):
+        self.native.continue_work = True
+        rotation = await self.rotate()
+        self.assertEqual(len(self.store.inputs(self.thread['id'])), 1)
+        await self.runtime.step(self.thread['id'])
+        await self.runtime.step(self.thread['id'])
+        self.assertEqual(len(self.native.user_prompts), 1)
+        self.assertEqual(self.native.user_prompts[0][0], rotation['new_sid'])
+        self.assertTrue(self.native.user_prompts[0][1].startswith('msg_ca_continue_'))
+
+    async def test_delivered_user_input_supersedes_old_automatic_continuation(self):
+        self.native.continue_work = True
+        reached, release = asyncio.Event(), asyncio.Event()
+        original = self.native.request
+        async def slow_cleanup(method, path, **kwargs):
+            if method == 'PUT' and '/ses_old/instructions/' in path:
+                reached.set()
+                await release.wait()
+            return await original(method, path, **kwargs)
+        self.native.request = slow_cleanup
+        self.store.request_rotation(self.thread['id'])
+        task = asyncio.create_task(self.runtime.step(self.thread['id']))
+        await asyncio.wait_for(reached.wait(), 1)
+        self.store.enqueue(self.thread, {'id': 'msg_new_direction', 'text': 'change direction'})
+        await self.runtime.drain(self.thread)
+        self.assertEqual(self.store.inputs(self.thread['id']), [])
+        release.set()
+        await task
+        self.assertEqual(self.store.inputs(self.thread['id']), [])
+        self.assertEqual(len(self.native.user_prompts), 1)
+
+    async def test_stop_during_cleanup_cannot_restart_old_work_on_the_next_tick(self):
+        self.native.continue_work = True
+        reached, release = asyncio.Event(), asyncio.Event()
+        original = self.native.request
+        async def slow_cleanup(method, path, **kwargs):
+            if method == 'PUT' and '/ses_old/instructions/' in path:
+                reached.set()
+                await release.wait()
+            return await original(method, path, **kwargs)
+        self.native.request = slow_cleanup
+        self.store.request_rotation(self.thread['id'])
+        self.runtime.tasks[self.thread['id']] = asyncio.create_task(self.runtime.step(self.thread['id']))
+        await asyncio.wait_for(reached.wait(), 1)
+        await self.runtime.abort(self.thread['id'])
+        release.set()
+        await self.runtime.step(self.thread['id'])
+        self.assertEqual(self.store.inputs(self.thread['id']), [])
+        self.assertEqual(self.native.user_prompts, [])

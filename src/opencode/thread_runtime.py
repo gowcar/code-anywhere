@@ -196,6 +196,10 @@ class ThreadRuntime:
         rotation = self.store.rotation(tid)
         if rotation and self.store.by_id(tid)['active_sid'] == rotation['old_sid']:
             await self.rollback(rotation, 'UserInterrupted')
+        elif rotation:
+            data = json.loads(rotation['data'])
+            data['continue_work'] = False
+            self.store.phase(rotation['id'], rotation['phase'], data=data)
         rows = self.store.cancel_inputs(tid)
         targets = {self.store.by_id(tid)['active_sid'], *(r['native_sid'] for r in rows if r['native_sid'])}
         for sid in targets:
@@ -248,6 +252,7 @@ class ThreadRuntime:
                 if busy(info) or inbox['data'] or jobs['data'] or info.get('time', {}).get('archived'):
                     return
                 data['settings'] = {k: info[k] for k in ('model', 'agent', 'permissions') if k in info}
+                data['input_watermark'] = self.store.input_watermark(thread['id'])
                 self.store.phase(rid, 'handoff', data=data)
             phase = 'handoff'
         if phase == 'handoff':
@@ -352,7 +357,8 @@ class ThreadRuntime:
                                        'msg_ca_archive_' + rid, '本会话已归档')
             await self.client.request('PATCH', f'/api/session/{old}',
                                       body={'title': thread['title'] + ' (archived)', 'archived': True})
-            if data.get('continue_work') and not self.store.inputs(thread['id']):
+            if (data.get('continue_work') and
+                    not self.store.user_input_after(thread['id'], data.get('input_watermark', 0))):
                 mid = 'msg_ca_continue_' + rid
                 self.store.hide(mid)
                 self.store.enqueue(self.store.by_id(thread['id']), {'id': mid, 'text':

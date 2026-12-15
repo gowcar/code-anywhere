@@ -178,6 +178,15 @@ class ThreadStore:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM thread_inputs WHERE thread_id=? AND state='pending' ORDER BY created,rowid", (thread_id,))]
 
+    def input_watermark(self, thread_id):
+        return self.db.execute('SELECT COALESCE(MAX(rowid),0) FROM thread_inputs WHERE thread_id=?',
+                               (thread_id,)).fetchone()[0]
+
+    def user_input_after(self, thread_id, watermark):
+        return self.db.execute('''SELECT 1 FROM thread_inputs i WHERE thread_id=? AND rowid>?
+            AND NOT EXISTS (SELECT 1 FROM thread_hidden_messages h WHERE h.id=i.id) LIMIT 1''',
+                               (thread_id, watermark)).fetchone() is not None
+
     def target(self, mid, sid):
         with self.db:
             self.db.execute('UPDATE thread_inputs SET native_sid=COALESCE(native_sid,?) WHERE id=?', (sid, mid))
