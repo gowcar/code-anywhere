@@ -14,9 +14,9 @@ receipts, and the Gateway channel adapter.
 | Entrance | Address | State |
 | --- | --- | --- |
 | External Web/CLI | `https://work-ca.sxf.im` | Live; valid TLS; authenticated; browser and CLI tested |
-| Internal Web/CLI | `https://codeanywhere.buddy.shopee.io` | Local TLS configured; domain lookup currently fails while the user handles DNS/ALB |
+| Internal Web/CLI | `https://code.buddy.test.shopee.io` | Private DNS; user-managed test/sg90 ALB; trusted HTTPS and authenticated API verified |
 | Telegram | `Work Code Anywhere · OpenCode` | Topic 28286, live |
-| Native HTTP Web/API | `http://10.71.1.34:8000` | OpenCode itself; authenticated API; local checks pass; Buddy SG7/SG10 container connection tests time out |
+| Native HTTP Web/API | `http://10.71.1.34:8000` | OpenCode itself; authenticated API; local and test ALB ingress checks pass |
 
 The active pilot session is `ses_work_ca_20261214`. Web, CLI, and Telegram use
 this same session. Open Web Home and select **Work Code Anywhere**; the browser
@@ -41,7 +41,7 @@ Other CLI-specific commands remain available in the native clients.
 ## Topology and failure boundaries
 
 ```text
-internal HTTPS -> myserver 10.71.1.34:443 OpenResty -> 10.71.1.34:8000
+internal private DNS -> test/sg90 ALB (TLS) -> myserver 10.71.1.34:8000 HTTP
 external DNS A -> HK Caddy 149.104.29.42 -> WireGuard 10.88.0.4:19452 -> 8000
 Telegram Gateway -> compatibility Runtime + opt-in OpenCode adapter -> 8000
                  -> independent Guardian (native CLI, separate process/state)
@@ -52,44 +52,37 @@ It forwards WebUI, API, SSE, and WebSocket traffic to the same engine on myserve
 There is no second OpenCode/session database on HK. Provider credentials and
 OpenCode session content remain in the per-user runtime directory.
 
-The private domain keeps its A record directly to myserver. On 2026-12-15 the
-user confirmed that this ingress must use local TLS rather than ALB. The
-existing `wildcard.live.buddy-shopee-io.api.ISRG` certificate was downloaded
-through the authorized CertMS portal and installed into OpenResty. Its SAN
-covers `*.buddy.shopee.io`; the current certificate expires on 2027-01-11.
-The certificate/key match, trusted HTTPS, WebUI and shared-session API have
-passed verification. Unauthenticated API access returns 401.
+The current private domain is `code.buddy.test.shopee.io`. The user created
+its test/sg90 Private WAN ALB listener (493159); TLS terminates there using
+`wildcard.nonlive.buddy-shopee-io.api.ISRG`. The backend is plain HTTP directly
+to native OpenCode at `10.71.1.34:8000`. Private DNS resolves through
+`tigs2lpd.nlb.sgw.shopee.io`; public DNS returns NXDOMAIN. DNS and ALB changes
+remain owned by the user. Earlier live/SG7/SG10 reachability failures do not
+represent the current working test ingress.
 
-Root-owned deployment files are `/etc/code-anywhere/tls/internal/ssl.chain.crt`
-and `server.key`; the directory is 0700 and the key 0600. No key belongs in Git,
-logs or Telegram attachments. The downloaded package and protected source copy
-remain under `~/.local/share/code-anywhere/tls/internal/` (0700/0600).
-
-The user is handling ALB setup. The native OpenCode process now binds directly
-to `10.71.1.34:8000`; the old 4096 and temporary OpenResty 19453 listeners are
-closed. Buddy's SG7 and SG10 containers both timed out connecting to this IP and
-port on 2026-12-15. That is not a successful ALB-origin connectivity check.
-No network/ACL changes were made by this task. Internal-domain DNS lookup also
-had no result during this check; the user's DNS/ALB work remains untouched.
+The former `codeanywhere.buddy.shopee.io` ingress is retired. Its local
+OpenResty 443 vhost and protected certificate files are legacy assets, not the
+certificate source for the current ALB entrance. The old native 4096 and
+temporary OpenResty 19453 listeners are closed.
 
 The previous public ACME challenge delegation request SWP-13011341 is CANCELLED.
 `code-anywhere-opencode-dns.timer` and `code-anywhere-opencode-internal.service`
 have been stopped and disabled. Their Caddy/ACME templates remain historical
 assets and must not be enabled for this corrected plan. The independent
 `scripts/opencode-check-internal.py` verifies normal CA trust, hostname,
-WebUI and the shared session on the current OpenResty ingress.
+WebUI and the shared session on the explicitly supplied HTTPS ingress.
 
-CertMS auto-renew is enabled for the managed certificate. That renews the
-platform copy; it does not update these local files. Local automatic certificate
-delivery is not installed yet. The official Scertms procedure requires an SGW
-S3 access configuration and downloads all certificates, so it must not be
-installed with guessed credentials or presented as configured. Coordinate a
-supported scoped delivery method before relying on unattended renewal.
-For a manual update, download this same certificate via CertMS, verify its SAN,
-validity and key match, stage the new pair, run `nginx -t`, and reload OpenResty.
+Certificate binding, renewal and delivery for the active private entrance
+belong to the platform-managed ALB. Verify the certificate actually served by
+the ALB when investigating renewal; local OpenResty certificate files do not
+control this entrance. No local automatic certificate delivery was installed.
 
 `code-anywhere-opencode-certificate.timer` checks the certificate actually
-served over trusted TLS every six hours. It alerts the Guardian Thread at
+served by `code.buddy.test.shopee.io` over trusted TLS every six hours.
+The service passes `--hostname` and `--certificate-manager alb` explicitly.
+DNS failures are reported separately from certificate verification failures;
+changing the target resets notification history to avoid false recovery alerts.
+It alerts the Guardian Thread at
 14/7/3-day thresholds, on a failed TLS probe, and on recovery. Repeated warnings
 at the same level are limited to once a day; failed notifications retry on the
 next check. The protected state file is

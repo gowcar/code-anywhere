@@ -17,7 +17,8 @@ class CertificateWatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "certificate.json"
             current = {"status": "healthy", "checked_at": 100000, "days_left": 27, "tls_verified": True}
-            with patch.object(watch.sys, "argv", ["watch", "--report", str(report), "--notify"]), \
+            with patch.object(watch.sys, "argv", ["watch", "--hostname", "private.example",
+                                                  "--certificate-manager", "alb", "--report", str(report), "--notify"]), \
                     patch.object(watch, "probe", return_value=current), \
                     patch.object(watch, "notify") as notify, contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(watch.main(), 0)
@@ -50,3 +51,32 @@ class CertificateWatchTests(unittest.TestCase):
         self.assertTrue(watch.should_notify(current, {}))
         self.assertIn("证书检查失败", watch.message(current))
         self.assertNotIn("已恢复", watch.message(current))
+
+    def test_dns_failure_is_not_reported_as_certificate_failure(self):
+        text = watch.message({"status": "probe_failed", "hostname": "private.example", "error_type": "gaierror"})
+        self.assertIn("域名解析失败", text)
+        self.assertIn("未能检查证书", text)
+        self.assertNotIn("证书检查失败", text)
+
+    def test_expiry_instructions_match_certificate_owner(self):
+        current = {"status": "warning", "hostname": "private.example", "expires_at": 1800000000,
+                   "days_left": 10, "certificate_manager": "alb"}
+        self.assertIn("ALB", watch.message(current))
+        self.assertNotIn("OpenResty", watch.message(current))
+        current["certificate_manager"] = "local"
+        self.assertIn("OpenResty", watch.message(current))
+
+    def test_changing_target_does_not_emit_false_recovery_or_reuse_alert_receipt(self):
+        for changed in [{"hostname": "old.example"}, {"port": 8443}, {"certificate_manager": "local"}]:
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:
+                report = Path(directory) / "certificate.json"
+                previous = {"hostname": "private.example", "port": 443, "certificate_manager": "alb",
+                            "last_notified_status": "probe_failed", "last_notified_at": 100000, **changed}
+                report.write_text(json.dumps(previous))
+                with patch.object(watch.sys, "argv", ["watch", "--hostname", "private.example",
+                                                      "--certificate-manager", "alb", "--report", str(report), "--notify"]), \
+                        patch.object(watch, "probe", return_value={"status": "healthy", "checked_at": 200000}), \
+                        patch.object(watch, "notify") as notify, contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(watch.main(), 0)
+                notify.assert_not_called()
+                self.assertNotIn("last_notified_status", json.loads(report.read_text()))

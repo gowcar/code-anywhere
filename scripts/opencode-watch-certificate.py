@@ -48,13 +48,22 @@ def probe(host, port, now):
 
 def message(current):
     if current["status"] == "probe_failed":
-        return (f"OpenCode 内网 HTTPS 证书检查失败：{current['hostname']} "
-                f"({current['error_type']})。请检查证书及入口服务。")
+        error = current["error_type"]
+        if error == "gaierror":
+            return (f"OpenCode 内网域名解析失败：{current['hostname']}。"
+                    "请检查内网 DNS 和监控目标地址；此次未能检查证书。")
+        if error == "SSLCertVerificationError":
+            return f"OpenCode 内网 HTTPS 证书检查失败：{current['hostname']}。请检查入口证书及信任链。"
+        return (f"OpenCode 内网 HTTPS 入口连接检查失败：{current['hostname']} "
+                f"({error})。请检查网络及入口服务。")
     date = datetime.fromtimestamp(current["expires_at"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     if current["status"] == "healthy":
         return f"OpenCode 内网 HTTPS 证书检查已恢复正常，有效至 {date}。"
+    action = ("请检查 ALB 绑定证书及平台续期、下发状态。"
+              if current.get("certificate_manager") == "alb" else
+              "CertMS 平台续期不等于本机已更新；请同步最新证书后校验并重载 OpenResty。")
     return (f"OpenCode 内网证书到期提醒：{current['hostname']} 剩余 {current['days_left']} 天，"
-            f"有效至 {date}。CertMS 平台续期不等于本机已更新；请同步最新证书后校验并重载 OpenResty。")
+            f"有效至 {date}。{action}")
 
 
 async def notify(text):
@@ -72,8 +81,9 @@ async def notify(text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--hostname", default="codeanywhere.buddy.shopee.io")
+    parser.add_argument("--hostname", required=True)
     parser.add_argument("--port", type=int, default=443)
+    parser.add_argument("--certificate-manager", choices=["alb", "local"], required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--notify", action="store_true")
     args = parser.parse_args()
@@ -82,12 +92,16 @@ def main():
         previous = json.loads(args.report.read_text())
     except (OSError, ValueError):
         pass
+    if (previous.get("hostname"), previous.get("port", 443), previous.get("certificate_manager")) != (
+            args.hostname, args.port, args.certificate_manager):
+        previous = {}
     now = int(time.time())
     try:
         current = probe(args.hostname, args.port, now)
     except Exception as exc:
         current = {"status": "probe_failed", "hostname": args.hostname, "checked_at": now,
                    "tls_verified": False, "error_type": type(exc).__name__}
+    current.update(hostname=args.hostname, port=args.port, certificate_manager=args.certificate_manager)
     for key in ["last_notified_at", "last_notified_status"]:
         if key in previous:
             current[key] = previous[key]

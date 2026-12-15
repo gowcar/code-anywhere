@@ -4,7 +4,7 @@ Description=Check the served private OpenCode TLS certificate and alert Guardian
 [Service]
 Type=oneshot
 WorkingDirectory=@PROJECT_ROOT@
-ExecStart=@PYTHON@ @PROJECT_ROOT@/scripts/opencode-watch-certificate.py --report @REPORT@ --notify
+ExecStart=@PYTHON@ @PROJECT_ROOT@/scripts/opencode-watch-certificate.py --hostname code.buddy.test.shopee.io --certificate-manager alb --report @REPORT@ --notify
 TimeoutStartSec=1min
 NoNewPrivileges=true
 UMask=0077
