@@ -1,0 +1,133 @@
+"""Project-bound MCP tools over one persistent SSH connection to the node."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+from src.stdio_mcp import StdioMCP
+from .policy import MAX_FRAME, grant, load_config, require, scoped_path, signed
+
+
+class NodeConnection:
+    def __init__(self, config_path):
+        self.config_path = config_path
+        self.process = None
+        self.lock = asyncio.Lock()
+
+    async def close(self):
+        if self.process:
+            if self.process.returncode is None:
+                self.process.kill()
+            await self.process.wait()
+            self.process = None
+
+    async def call(self, method, params=None):
+        params = params or {}
+        config = load_config(self.config_path)
+        project = config["project_id"]
+        value = grant(config, project)
+        capability = {"shell.start": "shell.run", "job.status": "node.info", "job.cancel": "node.info"}.get(method, method)
+        require(value, capability)
+        if method in {"fs.read", "fs.write"}:
+            scoped_path(value, params["path"])
+        if method in {"shell.start", "usb.inspect"}:
+            scoped_path(value, params.get("cwd", value["roots"][0]))
+        message = signed(project, method, params, value["secret"])
+        raw = json.dumps(message).encode() + b"\n"
+        if len(raw) > MAX_FRAME:
+            raise ValueError("Node request is too large")
+        async with self.lock:
+            try:
+                if not self.process or self.process.returncode is not None:
+                    await self.close()
+                    self.process = await asyncio.create_subprocess_exec(
+                        *config["ssh_command"], stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=MAX_FRAME)
+                self.process.stdin.write(raw)
+                await self.process.stdin.drain()
+                line = await asyncio.wait_for(self.process.stdout.readline(), timeout=20)
+                if not line:
+                    raise ConnectionError("Node connection ended")
+                reply = json.loads(line)
+                if reply.get("id") != message["id"]:
+                    raise ConnectionError("Unexpected node response")
+                if "error" in reply:
+                    raise RuntimeError("Node refused the request: " + str(reply["error"]))
+                return reply["result"]
+            except (OSError, ValueError, ConnectionError, asyncio.TimeoutError):
+                await self.close()
+                # Never retry automatically: a write or command may already have reached the node.
+                raise RuntimeError("Node unavailable; request outcome may be unknown. Query an existing job before retrying.") from None
+
+
+def build_mcp(connection):
+    mcp = StdioMCP("code-anywhere-node", "1.0")
+
+    @mcp.tool()
+    async def node_info() -> dict:
+        """Get this project's computer, granted directories/capabilities and sandbox status."""
+        return await connection.call("node.info")
+
+    @mcp.tool()
+    async def node_read(path: str) -> dict:
+        """Read a file on the user's computer inside this project's authorized directories (up to 512 KiB)."""
+        return await connection.call("fs.read", {"path": path})
+
+    @mcp.tool()
+    async def node_write(path: str, content: str) -> dict:
+        """Atomically write a UTF-8 file on the user's computer inside the Project Grant. Parent directory must exist."""
+        return await connection.call("fs.write", {"path": path, "content": content})
+
+    @mcp.tool()
+    async def node_shell(command: str, cwd: str, timeout: int = 300) -> dict:
+        """Start a sandboxed command on the user's computer. Returns a persistent job_id; use node_job for streaming output and final exit status. Never repeat a command just because it is still running."""
+        started = await connection.call("shell.start", {"command": command, "cwd": cwd, "timeout": timeout})
+        await asyncio.sleep(0.2)
+        return await connection.call("job.status", {"job_id": started["job_id"]})
+
+    @mcp.tool()
+    async def node_job(job_id: str, cursor: int = 0) -> dict:
+        """Read a node job's durable status and incremental stdout/stderr. Pass next_cursor to get subsequent chunks. Jobs survive MCP/SSH reconnections; unknown means a node restart prevented a conclusive result."""
+        return await connection.call("job.status", {"job_id": job_id, "cursor": cursor})
+
+    @mcp.tool()
+    async def node_cancel(job_id: str) -> dict:
+        """Cancel this project's running job and its child processes on the user's computer."""
+        return await connection.call("job.cancel", {"job_id": job_id})
+
+    @mcp.tool()
+    async def node_usb() -> dict:
+        """Start a read-only USB inventory on the user's Mac. Poll the returned job_id with node_job."""
+        return await connection.call("usb.inspect")
+
+    return mcp
+
+
+async def bridge(socket_path):
+    """SSH transports bytes only; the local daemon verifies every signed request."""
+    import sys
+    reader, writer = await asyncio.open_unix_connection(socket_path, limit=MAX_FRAME)
+    stdin = asyncio.StreamReader(limit=MAX_FRAME)
+    await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(stdin), sys.stdin)
+
+    async def to_node():
+        while line := await stdin.readline():
+            writer.write(line)
+            await writer.drain()
+
+    async def from_node():
+        while line := await reader.readline():
+            sys.stdout.buffer.write(line)
+            sys.stdout.buffer.flush()
+
+    tasks = [asyncio.create_task(to_node()), asyncio.create_task(from_node())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        writer.close()
+        await writer.wait_closed()
