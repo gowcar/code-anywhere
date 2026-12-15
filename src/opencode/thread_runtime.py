@@ -160,7 +160,7 @@ class ThreadRuntime:
                     await self.compactions(thread['active_sid'])
                     thread = self.store.by_id(tid)
                     if (thread['rotate_after'] > 0 and thread['compactions'] >= thread['rotate_after']
-                            and thread['retry_at'] <= time.time() and thread['failures'] < 3):
+                            and thread['retry_at'] <= time.time()):
                         rotation = self.store.request_rotation(tid)
                 if not rotation or rotation['retry_at'] > time.time():
                     return

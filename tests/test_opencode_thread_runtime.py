@@ -245,3 +245,20 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.runtime.deliver_safely(self.thread)
         self.assertEqual(self.native.user_prompts, [])
         self.assertEqual(len(self.store.inputs(self.thread['id'])), 1)
+
+    async def test_automatic_rotation_recovers_after_repeated_temporary_brain_outages(self):
+        self.store.observe_compactions('ses_old', ['compaction1', 'compaction2', 'compaction3'])
+        self.brain.writes = False
+        with patch('src.opencode.thread_runtime.asyncio.sleep', new=AsyncMock()):
+            for _ in range(3):
+                with self.store.db:
+                    self.store.db.execute('UPDATE logical_threads SET retry_at=0')
+                await self.runtime.step(self.thread['id'])
+            self.assertEqual(self.store.by_id(self.thread['id'])['failures'], 3)
+            self.brain.writes = True
+            with self.store.db:
+                self.store.db.execute('UPDATE logical_threads SET retry_at=0')
+            await self.runtime.step(self.thread['id'])
+        current = self.store.by_id(self.thread['id'])
+        self.assertNotEqual(current['active_sid'], 'ses_old')
+        self.assertEqual(current['failures'], 0)
