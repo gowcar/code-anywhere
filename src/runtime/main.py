@@ -39,6 +39,7 @@ async def run() -> None:
             config.ALLOWED_USERS,
             public_url=os.getenv("CODE_ANYWHERE_OPENCODE_PUBLIC_URL", ""),
             internal_url=os.getenv("CODE_ANYWHERE_OPENCODE_INTERNAL_URL", ""),
+            chat_id=config.CHAT_ID,
         )
         opencode.install(app)
 

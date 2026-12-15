@@ -36,6 +36,9 @@ class Store:
                 album_key TEXT NOT NULL, message_id INTEGER NOT NULL, payload TEXT NOT NULL,
                 PRIMARY KEY(album_key, message_id)
             );
+            CREATE TABLE IF NOT EXISTS topic_sync (
+                thread_id TEXT PRIMARY KEY, phase TEXT NOT NULL, topic_id INTEGER
+            );
         """)
 
     def close(self):
@@ -53,6 +56,15 @@ class Store:
         row = self.db.execute("SELECT * FROM threads WHERE chat_id=? AND topic_id=?",
                               (chat_id, topic_id)).fetchone()
         return dict(row) if row else None
+
+    def topic_job(self, thread_id):
+        row = self.db.execute('SELECT * FROM topic_sync WHERE thread_id=?', (thread_id,)).fetchone()
+        return dict(row) if row else None
+
+    def topic_phase(self, thread_id, phase, topic_id=None):
+        with self.db:
+            self.db.execute('INSERT INTO topic_sync VALUES (?,?,?) ON CONFLICT(thread_id) DO UPDATE SET phase=excluded.phase,topic_id=COALESCE(excluded.topic_id,topic_sync.topic_id)',
+                            (thread_id, phase, topic_id))
 
     def sent(self, key):
         return self.db.execute("SELECT 1 FROM delivered WHERE key=?", (key,)).fetchone() is not None

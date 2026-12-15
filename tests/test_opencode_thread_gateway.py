@@ -200,3 +200,23 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.gateway.runtime.compactions.assert_awaited_once_with('ses_another', baseline=True)
         await self.http.post('/ca/threads', json=body, headers={'Authorization': 'Basic test'})
         self.gateway.runtime.compactions.assert_awaited_once()
+
+    async def test_new_native_root_session_is_adopted_only_under_configured_project_roots(self):
+        from unittest.mock import AsyncMock
+        self.gateway.project_roots = [Path(self.temp.name)]
+        self.gateway.runtime.compactions = AsyncMock()
+        project = Path(self.temp.name) / 'new-project'
+        project.mkdir()
+        response = await self.http.post('/api/session', json={'id': 'ses_webnew', 'title': 'Web project',
+            'location': {'directory': str(project)}}, headers={'Authorization': 'Basic test'})
+        self.assertEqual(response.status, 200)
+        thread = self.store.resolve('ses_webnew')
+        self.assertEqual(thread['rotate_after'], 3)
+        self.assertTrue((project / 'recon/PROGRESS.md').exists())
+        self.gateway.runtime.compactions.assert_awaited_once_with('ses_webnew', baseline=True)
+        for sid, extra in [('ses_child', {'parentID': 'ses_webnew'}),
+                           ('ses_wizard', {'metadata': {'code_anywhere_project_wizard': 'job'}})]:
+            response = await self.http.post('/api/session', json={'id': sid, 'title': sid,
+                'location': {'directory': str(project)}, **extra}, headers={'Authorization': 'Basic test'})
+            self.assertEqual(response.status, 200)
+            self.assertIsNone(self.store.resolve(sid))

@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import logging
+from pathlib import Path
 import re
 from urllib.parse import quote
 
@@ -35,9 +36,29 @@ def cursor_decode(value):
 
 
 class ThreadGateway:
-    def __init__(self, upstream, client, store, runtime=None):
+    def __init__(self, upstream, client, store, runtime=None, *, project_roots=()):
         self.upstream, self.client, self.store, self.runtime = upstream.rstrip('/'), client, store, runtime
         self.http = None
+        self.project_roots = [Path(p).expanduser().resolve() for p in project_roots]
+
+    async def adopt(self, info):
+        if info.get('parentID') or info.get('metadata', {}).get('code_anywhere_project_wizard'):
+            return
+        directory = Path(info['location']['directory']).resolve()
+        if not any(directory.is_relative_to(root) and directory != root for root in self.project_roots):
+            return
+        if not directory.is_dir() or self.store.resolve(info['id']):
+            return
+        # Other Threads in the same project may use a Node-backed brain.
+        brain = next((json.loads(t['brain']) for t in self.store.all() if t['directory'] == str(directory)), None)
+        if not brain:
+            from src.recon import ensure_skeleton
+            ensure_skeleton(str(directory))
+            brain = {'path': str(directory / 'recon/PROGRESS.md')}
+        thread = self.store.register(info, brain)
+        if self.runtime:
+            await self.runtime.compactions(thread['active_sid'], baseline=True)
+            self.runtime.wake.set()
 
     def app(self):
         app = web.Application(client_max_size=32 * 1024 * 1024)
@@ -309,7 +330,9 @@ class ThreadGateway:
             headers = {k: v for k, v in response.headers.items() if k.lower() not in HOP}
             if response.status < 300 and 'application/json' in response.headers.get('Content-Type', ''):
                 data = json.loads(content)
-                if request.path == '/api/session' and request.method == 'GET':
+                if request.path == '/api/session' and request.method == 'POST':
+                    await self.adopt(data['data'])
+                elif request.path == '/api/session' and request.method == 'GET':
                     rows = data.get('data', []) if isinstance(data, dict) else data
                     archived = request.query.get('archived') == 'true'
                     visible = []

@@ -26,13 +26,15 @@ TERMINAL = {"session.execution.succeeded", "session.execution.failed", "session.
 
 
 class Bridge:
-    def __init__(self, bot, client: OpenCodeClient, store: Store, allowed_users: set[int], *, public_url="", internal_url=""):
+    def __init__(self, bot, client: OpenCodeClient, store: Store, allowed_users: set[int], *, public_url="", internal_url="", chat_id=None):
         self.bot, self.client, self.store = bot, client, store
         self.allowed_users = allowed_users
         self.drafts = PrivateDrafts()
         self.ready = asyncio.Event()
         self.task = None
         self.outbox_task = None
+        self.topic_task = None
+        self.chat_id = chat_id
         self.input_lock = asyncio.Lock()
         self.public_url, self.internal_url = public_url, internal_url
         self.locks = defaultdict(asyncio.Lock)
@@ -49,6 +51,10 @@ class Bridge:
         await self.client.__aenter__()
         self.task = asyncio.create_task(self.run(), name="ca:opencode-events")
         self.outbox_task = asyncio.create_task(self.retry_inputs(), name="ca:opencode-outbox")
+        if self.chat_id:
+            from .topic_sync import TopicSync
+            self.topic_task = asyncio.create_task(TopicSync(self.bot, self.client, self.store,
+                self.chat_id, public_url=self.public_url).run(), name='ca:opencode-topic-sync')
         for key, messages in self.store.albums().items():
             chat_id, topic_id, _ = key.split(":", 2)
             thread = self.store.get(int(chat_id), int(topic_id))
@@ -56,7 +62,7 @@ class Bridge:
                 self.schedule_album(thread, key, None)
 
     async def close(self):
-        tasks = [self.task, self.outbox_task, *self.albums.values()]
+        tasks = [self.task, self.outbox_task, self.topic_task, *self.albums.values()]
         for task in tasks:
             if task:
                 task.cancel()

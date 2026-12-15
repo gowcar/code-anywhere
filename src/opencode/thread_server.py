@@ -19,7 +19,8 @@ def make_app(config):
     client = OpenCodeClient(config['upstream'], password_file.read_text().strip())
     store = ThreadStore(Path(config['state']))
     runtime = ThreadRuntime(client, store, tick=config.get('tick_seconds', 2), public_url=config.get('public_url'))
-    gateway = ThreadGateway(config['upstream'], client, store, runtime)
+    gateway = ThreadGateway(config['upstream'], client, store, runtime,
+                            project_roots=config.get('project_roots', []))
     app = gateway.app()
 
     async def resources(app):
