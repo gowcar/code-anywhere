@@ -85,6 +85,14 @@ supported scoped delivery method before relying on unattended renewal.
 For a manual update, download this same certificate via CertMS, verify its SAN,
 validity and key match, stage the new pair, run `nginx -t`, and reload OpenResty.
 
+`code-anywhere-opencode-certificate.timer` checks the certificate actually
+served over trusted TLS every six hours. It alerts the Guardian Thread at
+14/7/3-day thresholds, on a failed TLS probe, and on recovery. Repeated warnings
+at the same level are limited to once a day; failed notifications retry on the
+next check. The protected state file is
+`~/.local/state/code-anywhere/opencode-certificate-watch.json`.
+This timer monitors expiry; it does not renew or install certificates.
+
 ## Install/reconfigure the runtime
 
 Pinned OpenCode: **2.5.1**, official Linux x86_64 archive SHA-256:

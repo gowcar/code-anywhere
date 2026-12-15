@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch private OpenCode certificate expiry every six hours
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=6h
+Unit=code-anywhere-opencode-certificate.service
+
+[Install]
+WantedBy=timers.target
