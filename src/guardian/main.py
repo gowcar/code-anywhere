@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import signal
 
 from src import config
@@ -13,6 +14,7 @@ from src.log import setup_logging
 from src.runtime import PtbWorker
 
 from .workspace import ensure_guardian_workspace
+from .project_wizard import ProjectWizard
 
 
 async def run() -> None:
@@ -27,6 +29,11 @@ async def run() -> None:
         get_updates_request=updates_request,
         role="guardian",
     )
+    ProjectWizard(
+        Path.home() / '.config/code-anywhere/projects.json',
+        config.PROCESS_STATE_DIR / 'project-wizards.sqlite3',
+        allowed_users=config.ALLOWED_USERS, guardian_topic=config.GUARDIAN_THREAD_ID,
+    ).install(app)
 
     original_post_init = app.post_init
 
