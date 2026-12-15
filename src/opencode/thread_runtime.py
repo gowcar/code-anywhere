@@ -72,7 +72,7 @@ def busy(info):
 
 
 class ThreadRuntime:
-    def __init__(self, client, store, *, brain=None, tick=2.0, prompt_timeout=300):
+    def __init__(self, client, store, *, brain=None, tick=2.0, prompt_timeout=300, public_url=None):
         self.client, self.store = client, store
         self.brain = brain or Brain()
         self.tick, self.prompt_timeout = tick, prompt_timeout
@@ -80,6 +80,9 @@ class ThreadRuntime:
         self.tasks = {}
         self.locks = {}
         self.task = None
+        self.delivery_tasks = {}
+        self.delivery_locks = {}
+        self.public_url = (public_url or getattr(client, 'url', '')).rstrip('/')
 
     async def start(self):
         self.task = asyncio.create_task(self.run(), name='ca:thread-coordinator')
@@ -87,14 +90,17 @@ class ThreadRuntime:
     async def close(self):
         if self.task:
             self.task.cancel()
-        for task in self.tasks.values():
+        for task in [*self.tasks.values(), *self.delivery_tasks.values()]:
             task.cancel()
-        await asyncio.gather(*[t for t in [self.task, *self.tasks.values()] if t], return_exceptions=True)
+        await asyncio.gather(*[t for t in [self.task, *self.tasks.values(), *self.delivery_tasks.values()] if t], return_exceptions=True)
 
     async def run(self):
         while True:
             self.wake.clear()
             for thread in self.store.all():
+                delivering = self.delivery_tasks.get(thread['id'])
+                if not delivering or delivering.done():
+                    self.delivery_tasks[thread['id']] = asyncio.create_task(self.deliver_safely(thread))
                 task = self.tasks.get(thread['id'])
                 if not task or task.done():
                     self.tasks[thread['id']] = asyncio.create_task(self.step(thread['id']))
@@ -109,11 +115,24 @@ class ThreadRuntime:
         self.store.observe_compactions(sid, [m['id'] for m in page['data'] if m.get('status') == 'completed'], baseline=baseline)
 
     async def drain(self, thread):
-        await self.drain_settings(thread)
-        for item in self.store.inputs(thread['id']):
-            target = self.store.target(item['id'], thread['active_sid'])
-            await self.client.request('POST', f'/api/session/{target}/prompt', body=json.loads(item['payload']))
-            self.store.delivered(item['id'])
+        async with self.delivery_locks.setdefault(thread['id'], asyncio.Lock()):
+            rotation = self.store.rotation(thread['id'])
+            if rotation and rotation['phase'] not in {'pending', 'cleanup'}:
+                return
+            thread = self.store.by_id(thread['id'])
+            await self.drain_settings(thread)
+            for item in self.store.inputs(thread['id']):
+                target = self.store.target(item['id'], thread['active_sid'])
+                await self.client.request('POST', f'/api/session/{target}/prompt', body=json.loads(item['payload']))
+                self.store.delivered(item['id'])
+
+    async def deliver_safely(self, thread):
+        try:
+            await self.drain(thread)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning('Thread input remains queued thread=%s error=%s', thread['id'], type(exc).__name__)
 
     async def apply_settings(self, sid, values):
         for key in ('model', 'agent'):
@@ -169,10 +188,10 @@ class ThreadRuntime:
         self.store.failed(rotation, reason)
 
     async def abort(self, tid):
-        task = self.tasks.get(tid)
-        if task and not task.done():
+        tasks = [t for t in (self.tasks.get(tid), self.delivery_tasks.get(tid)) if t and not t.done()]
+        for task in tasks:
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         rotation = self.store.rotation(tid)
         if rotation and self.store.by_id(tid)['active_sid'] == rotation['old_sid']:
             await self.rollback(rotation, 'UserInterrupted')
@@ -218,14 +237,17 @@ class ThreadRuntime:
         data = json.loads(rotation['data'])
         phase = rotation['phase']
         if phase == 'pending':
-            info = await self.client.session(old)
-            inbox = await self.client.request('GET', f'/api/session/{old}/inbox')
-            jobs = await self.client.request('GET', '/api/experimental/job',
-                                              params={'sessionID': old, 'descendants': 'true', 'status': 'running'})
-            if busy(info) or inbox['data'] or jobs['data'] or info.get('time', {}).get('archived'):
-                return
-            data['settings'] = {k: info[k] for k in ('model', 'agent', 'permissions') if k in info}
-            self.store.phase(rid, 'handoff', data=data)
+            async with self.delivery_locks.setdefault(thread['id'], asyncio.Lock()):
+                if self.store.inputs(thread['id']):
+                    return
+                info = await self.client.session(old)
+                inbox = await self.client.request('GET', f'/api/session/{old}/inbox')
+                jobs = await self.client.request('GET', '/api/experimental/job',
+                                                  params={'sessionID': old, 'descendants': 'true', 'status': 'running'})
+                if busy(info) or inbox['data'] or jobs['data'] or info.get('time', {}).get('archived'):
+                    return
+                data['settings'] = {k: info[k] for k in ('model', 'agent', 'permissions') if k in info}
+                self.store.phase(rid, 'handoff', data=data)
             phase = 'handoff'
         if phase == 'handoff':
             brain = json.loads(thread['brain'])
@@ -313,17 +335,19 @@ class ThreadRuntime:
                                       body={'permissions': settings.get('permissions', [])})
             if not self.store.cutover(rotation, settings_revision=revision):
                 return
+            self.wake.set()  # New input must not wait for predecessor housekeeping.
             phase = 'cleanup'
         if phase == 'cleanup':
             canonical = thread['canonical_sid']
+            live_url = self.public_url + '/thread/' + thread['id']
             notice = ('This native session has been archived. Continue in the current live conversation '
-                      f'{canonical}. It is the same long-lived Thread; do not perform project work here. '
+                      f'{canonical}, available at {live_url}. It is the same long-lived Thread; do not perform project work here. '
                       'If the user writes here, only direct them to that live conversation.')
             await self.client.request('PUT', f'/api/experimental/session/{old}/instructions/entries/{CHECKPOINT_KEY}',
                                       body={'value': notice})
             await self.client.request('PATCH', f'/api/session/{old}', body={'permissions': DENY_TOOLS})
             await self.internal_prompt(old, notice + '\nReply only: 本会话已归档，请到最新会话继续交谈。 '
-                                       f'Live Thread session: {canonical}',
+                                       f'[打开当前会话]({live_url})',
                                        'msg_ca_archive_' + rid, '本会话已归档')
             await self.client.request('PATCH', f'/api/session/{old}',
                                       body={'title': thread['title'] + ' (archived)', 'archived': True})

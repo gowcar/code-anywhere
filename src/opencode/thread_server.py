@@ -18,7 +18,7 @@ def make_app(config):
     password_file = Path(config['password_file'])
     client = OpenCodeClient(config['upstream'], password_file.read_text().strip())
     store = ThreadStore(Path(config['state']))
-    runtime = ThreadRuntime(client, store, tick=config.get('tick_seconds', 2))
+    runtime = ThreadRuntime(client, store, tick=config.get('tick_seconds', 2), public_url=config.get('public_url'))
     gateway = ThreadGateway(config['upstream'], client, store, runtime)
     app = gateway.app()
 

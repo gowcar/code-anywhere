@@ -57,7 +57,10 @@ class ThreadGateway:
 
     @staticmethod
     def headers(request):
-        return {k: v for k, v in request.headers.items() if k.lower() not in HOP}
+        headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP | {'accept-encoding'}}
+        # Browsers offer br/zstd even when the Python transport has no decoder.
+        headers['Accept-Encoding'] = 'gzip, deflate'
+        return headers
 
     def native_identity(self, value):
         if isinstance(value, list):
@@ -167,11 +170,22 @@ class ThreadGateway:
             return web.json_response({'error': 'Invalid thread request'}, status=400)
         except OpenCodeError as exc:
             return web.json_response({'error': 'Native session request failed'}, status=exc.status)
-        except (ClientError, ConnectionError, OSError, asyncio.TimeoutError):
+        except (ClientError, ConnectionError, OSError, asyncio.TimeoutError) as exc:
+            log.warning('Native gateway transport unavailable (%s)', type(exc).__name__)
             return web.json_response({'error': 'OpenCode unavailable; accepted inputs remain queued'}, status=503)
 
     async def dispatch(self, request):
         path = request.path
+        if request.method == 'GET' and path.startswith('/thread/'):
+            thread = self.store.by_id(path.split('/')[-1])
+            if not thread:
+                raise web.HTTPNotFound()
+            # Redirect contains no credential or conversation content. Native
+            # API authentication still applies when the upstream UI loads it.
+            origin = (self.runtime.public_url if self.runtime and getattr(self.runtime, 'public_url', None)
+                      else str(request.url.origin()))
+            encoded = base64.urlsafe_b64encode(origin.encode()).decode().rstrip('=')
+            raise web.HTTPFound(f"/server/{encoded}/session/{thread['canonical_sid']}")
         match = SESSION_PATH.match(path)
         sid = match[2] if match else None
         raw = sid and sid.startswith(RAW_PREFIX)
@@ -188,6 +202,17 @@ class ThreadGateway:
             await self.authorize(request)
         if path == '/ca/threads' and request.method == 'GET':
             return web.json_response({'data': [{k: v for k, v in t.items() if k != 'brain'} for t in self.store.all()]})
+        if path == '/ca/threads' and request.method == 'POST':
+            body = await request.json()
+            info = await self.client.session(body['session_id'])
+            brain = body['brain']
+            if not isinstance(brain, dict) or not isinstance(brain.get('path'), str) or not brain['path'].startswith('/'):
+                raise ValueError('An absolute authoritative checkpoint path is required')
+            new = self.store.resolve(info['id']) is None
+            thread = self.store.register(info, brain, rotate_after=int(body.get('rotate_after', 3)))
+            if new and self.runtime:
+                await self.runtime.compactions(thread['active_sid'], baseline=True)
+            return web.json_response({'data': {k: v for k, v in thread.items() if k != 'brain'}})
         if path.startswith('/ca/thread/'):
             parts = path.split('/')
             t = self.store.by_id(parts[3]) if len(parts) > 3 else None

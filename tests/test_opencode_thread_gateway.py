@@ -178,3 +178,25 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                                           headers={'Authorization': 'Basic test'})
         self.assertEqual(response.status, 204)
         self.assertEqual(self.store.resolve('ses_old')['title'], 'Renamed')
+
+    async def test_thread_link_redirects_to_native_stable_session(self):
+        import base64
+        self.gateway.runtime.public_url = 'https://example.test'
+        response = await self.get('/thread/' + self.thread['id'], allow_redirects=False)
+        origin = base64.urlsafe_b64encode(b'https://example.test').decode().rstrip('=')
+        self.assertEqual(response.status, 302)
+        self.assertEqual(response.headers['Location'], f'/server/{origin}/session/ses_old')
+
+    async def test_registration_requires_auth_and_sets_existing_compactions_as_baseline(self):
+        from unittest.mock import AsyncMock
+        self.gateway.runtime.compactions = AsyncMock()
+        self.native.sessions['ses_another'] = {**self.native.sessions['ses_old'], 'id': 'ses_another'}
+        body = {'session_id': 'ses_another', 'brain': {'path': '/project/recon/PROGRESS.md'}}
+        response = await self.http.post('/ca/threads', json=body)
+        self.assertEqual(response.status, 401)
+        response = await self.http.post('/ca/threads', json=body, headers={'Authorization': 'Basic test'})
+        self.assertEqual(response.status, 200)
+        self.assertEqual((await response.json())['data']['canonical_sid'], 'ses_another')
+        self.gateway.runtime.compactions.assert_awaited_once_with('ses_another', baseline=True)
+        await self.http.post('/ca/threads', json=body, headers={'Authorization': 'Basic test'})
+        self.gateway.runtime.compactions.assert_awaited_once()

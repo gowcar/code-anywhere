@@ -218,3 +218,30 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         actual = [c for c in self.native.calls if c[1] == f"/api/session/{rot['new_sid']}/generate"]
         self.assertEqual(len(actual), 1)
         self.assertEqual(self.store.resolve('ses_old')['active_sid'], rot['new_sid'])
+
+    async def test_user_input_is_delivered_while_predecessor_cleanup_is_slow(self):
+        cleanup_started, release = asyncio.Event(), asyncio.Event()
+        original = self.native.request
+        async def slow_cleanup(method, path, **kwargs):
+            if method == 'PUT' and '/ses_old/instructions/' in path:
+                cleanup_started.set()
+                await release.wait()
+            return await original(method, path, **kwargs)
+        self.native.request = slow_cleanup
+        rot = self.store.request_rotation(self.thread['id'])
+        task = asyncio.create_task(self.runtime.step(self.thread['id']))
+        await asyncio.wait_for(cleanup_started.wait(), 1)
+        self.store.enqueue(self.thread, {'id': 'msg_while_cleanup', 'text': 'continue now'})
+        await asyncio.wait_for(self.runtime.deliver_safely(self.thread), 1)
+        self.assertEqual(self.native.user_prompts, [(rot['new_sid'], 'msg_while_cleanup', 'continue now')])
+        release.set()
+        await task
+
+    async def test_background_delivery_does_not_send_into_preparing_generation(self):
+        self.store.request_rotation(self.thread['id'])
+        rot = self.store.rotation(self.thread['id'])
+        self.store.phase(rot['id'], 'handoff')
+        self.store.enqueue(self.thread, {'id': 'msg_wait', 'text': 'hold this input'})
+        await self.runtime.deliver_safely(self.thread)
+        self.assertEqual(self.native.user_prompts, [])
+        self.assertEqual(len(self.store.inputs(self.thread['id'])), 1)
