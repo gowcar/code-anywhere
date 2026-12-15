@@ -4,6 +4,20 @@ The node runs commands and file operations on a user's Mac without running an
 LLM there. The OpenCode session and model provider stay on myserver. Its MCP
 connection uses the existing SSH reverse tunnel; it needs no new public port.
 
+Install against an already-authorized SSH alias, explicitly naming the project
+scope:
+
+```bash
+python3 scripts/setup-node-agent.py --ssh-host work-mac --node work-mac \
+  --project watch-project --root /Users/example/workspace/project
+```
+
+The installer copies only this module and its stdio transport into a checksummed
+release directory, installs its own launchd job, and creates owner-only grant
+files on both hosts. It preserves other projects' grants and does not install an
+OpenCode server or modify a checkout on the node. Its output identifies the
+proxy config and local release directory for the project-specific MCP command.
+
 The Mac runs `python3 -m src.node_agent daemon --config … --state … --socket …`
 under launchd. A project-local MCP runs
 `python3 -m src.node_agent mcp --config …` on myserver. That proxy opens one SSH
