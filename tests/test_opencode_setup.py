@@ -26,10 +26,21 @@ class SetupTests(unittest.TestCase):
             secret = (root / "password").read_text()
             config = root / "config/opencode/opencode.json"
             config.write_text('{"user":"custom configuration"}')
-            setup.configure(root, workspace, binary, 4096, "", "https://other.invalid/v1", "model-b")
+            changed = setup.configure(root, workspace, binary, 8000, "", "https://other.invalid/v1", "model-b",
+                                      hostname="10.71.1.34")
             self.assertEqual((root / "password").read_text(), secret)
             self.assertEqual(config.read_text(), '{"user":"custom configuration"}')
             self.assertIn("127.0.0.1", unit)
+            self.assertIn("--hostname 10.71.1.34 --port 8000", changed)
             self.assertNotIn("test-key", unit)
             self.assertEqual((root / "server.env").stat().st_mode & 0o777, 0o600)
             self.assertEqual((root / "password").stat().st_mode & 0o777, 0o600)
+
+    def test_invalid_bind_address_cannot_inject_a_service_directive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runtime"
+            with self.assertRaises(ValueError):
+                setup.configure(root, Path(directory) / "project", Path(directory) / "opencode",
+                                8000, "test-key", "https://provider.invalid/v1", "model-a",
+                                hostname="127.0.0.1\nExecStart=/bin/false")
+            self.assertFalse(root.exists())

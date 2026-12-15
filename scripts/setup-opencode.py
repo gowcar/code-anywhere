@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,11 @@ VERSION = "2.5.1"
 SHA256 = "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def"
 
 
-def configure(root: Path, workspace: Path, binary: Path, port: int, key: str, base_url: str, model: str) -> str:
+def configure(root: Path, workspace: Path, binary: Path, port: int, key: str, base_url: str, model: str,
+              hostname: str = "127.0.0.1") -> str:
+    ipaddress.ip_address(hostname)
+    if "%" in hostname:
+        raise ValueError("Use an unscoped literal bind IP address")
     for path in [root, workspace, binary]:
         if any(c.isspace() or c in {'"', "%"} for c in str(path)):
             raise ValueError("Deployment paths must not contain whitespace, quotes, or percent signs")
@@ -73,7 +78,7 @@ Environment="XDG_CACHE_HOME={root}/cache"
 Environment=OPENCODE_DISABLE_CLAUDE_CODE=1
 Environment=OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1
 EnvironmentFile={root}/server.env
-ExecStart="{binary}" serve --hostname 127.0.0.1 --port {port}
+ExecStart="{binary}" serve --hostname {hostname} --port {port}
 Restart=on-failure
 RestartSec=3
 KillMode=control-group
@@ -90,6 +95,7 @@ def main():
     parser.add_argument("--root", type=Path, default=Path.home() / ".local/share/code-anywhere/opencode/work")
     parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--port", type=int, default=4096)
+    parser.add_argument("--hostname", default="127.0.0.1", help="Literal IP address to bind")
     parser.add_argument("--base-url", required=True, help="OpenAI Responses-compatible provider endpoint")
     parser.add_argument("--model", default="gpt-6.1-sol")
     parser.add_argument("--api-key-env", default="ANTHROPIC_API_KEY")
@@ -116,7 +122,7 @@ def main():
                 binary.write_bytes(source.read())
         binary.chmod(0o755)
     unit = configure(args.root.resolve(), args.workspace.resolve(), binary, args.port,
-                     os.getenv(args.api_key_env, ""), args.base_url, args.model)
+                     os.getenv(args.api_key_env, ""), args.base_url, args.model, args.hostname)
     path = Path.home() / ".config/systemd/user/code-anywhere-opencode-work.service"
     path.parent.mkdir(parents=True, exist_ok=True)
     # Validate before replacing an installed service so a bad candidate cannot
@@ -134,7 +140,7 @@ def main():
     if args.start:
         subprocess.run(["systemctl", "--user", "enable", path.name], check=True)
         subprocess.run(["systemctl", "--user", "restart", path.name], check=True)
-    print(f"OpenCode {VERSION}: {path.name}; loopback port {args.port}; protected state {args.root}")
+    print(f"OpenCode {VERSION}: {path.name}; HTTP bind {args.hostname}:{args.port}; protected state {args.root}")
 
 
 if __name__ == "__main__":

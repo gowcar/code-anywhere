@@ -16,7 +16,7 @@ receipts, and the Gateway channel adapter.
 | External Web/CLI | `https://work-ca.sxf.im` | Live; valid TLS; authenticated; browser and CLI tested |
 | Internal Web/CLI | `https://codeanywhere.buddy.shopee.io` | Live; private A directly to myserver; existing CertMS wildcard installed in OpenResty |
 | Telegram | `Work Code Anywhere · OpenCode` | Topic 28286, live |
-| Engine API | `http://127.0.0.1:4096/api` | Loopback only |
+| Native HTTP Web/API | `http://10.71.1.34:8000` | OpenCode itself; authenticated API; local checks pass; Buddy SG7/SG10 container connection tests time out |
 
 The active pilot session is `ses_work_ca_20261214`. Web, CLI, and Telegram use
 this same session. Open Web Home and select **Work Code Anywhere**; the browser
@@ -41,9 +41,9 @@ Other CLI-specific commands remain available in the native clients.
 ## Topology and failure boundaries
 
 ```text
-internal DNS private A -> myserver 10.71.1.34:443 OpenResty -> loopback 4096
-external DNS A -> HK Caddy 149.104.29.42 -> WireGuard 10.88.0.4:19452 -> 4096
-Telegram Gateway -> compatibility Runtime + opt-in OpenCode adapter -> 4096
+internal HTTPS -> myserver 10.71.1.34:443 OpenResty -> 10.71.1.34:8000
+external DNS A -> HK Caddy 149.104.29.42 -> WireGuard 10.88.0.4:19452 -> 8000
+Telegram Gateway -> compatibility Runtime + opt-in OpenCode adapter -> 8000
                  -> independent Guardian (native CLI, separate process/state)
 ```
 
@@ -65,9 +65,12 @@ and `server.key`; the directory is 0700 and the key 0600. No key belongs in Git,
 logs or Telegram attachments. The downloaded package and protected source copy
 remain under `~/.local/share/code-anywhere/tls/internal/` (0700/0600).
 
-No ALB listener or ALB ticket was created. The temporary ALB origin on port
-19453 was removed. The MCP service uses ALB, but that deployment is separate
-from this directly addressed server.
+The user is handling ALB setup. The native OpenCode process now binds directly
+to `10.71.1.34:8000`; the old 4096 and temporary OpenResty 19453 listeners are
+closed. Buddy's SG7 and SG10 containers both timed out connecting to this IP and
+port on 2026-12-15. That is not a successful ALB-origin connectivity check.
+No network/ACL changes were made by this task. Internal-domain DNS lookup also
+had no result during this check; the user's DNS/ALB work remains untouched.
 
 The previous public ACME challenge delegation request SWP-13011341 is CANCELLED.
 `code-anywhere-opencode-dns.timer` and `code-anywhere-opencode-internal.service`
@@ -102,6 +105,7 @@ This is the v2 package/API (`@opencode/cli`, `/api/*`), not the retired v1 API.
 ```sh
 .venv/bin/python scripts/setup-opencode.py \
   --workspace /path/to/work-project \
+  --hostname 10.71.1.34 --port 8000 \
   --base-url https://your-provider.example/v1 \
   --model gpt-6.1-sol --api-key-env YOUR_PROVIDER_KEY --start
 ```
@@ -111,6 +115,8 @@ provider configuration are preserved on reruns. The unit candidate is validated
 before replacement. `--start` enables/restarts only the independent OpenCode unit.
 The unit retains the install shell's tool PATH so Node/npm/uv/SMC remain usable.
 Deployment paths currently cannot contain whitespace, quotes, or percent signs.
+The bind address must be a literal IP; omitted bind flags keep the generic
+loopback defaults `127.0.0.1:4096`.
 
 Runtime state: `~/.local/share/code-anywhere/opencode/work/`, mode 0700, with
 separate config/data/state/cache directories. The SQLite native database is
@@ -122,7 +128,7 @@ To enable the adapter, install a Runtime user-unit drop-in with:
 
 ```ini
 [Service]
-Environment=CODE_ANYWHERE_OPENCODE_URL=http://127.0.0.1:4096
+Environment=CODE_ANYWHERE_OPENCODE_URL=http://10.71.1.34:8000
 Environment=CODE_ANYWHERE_OPENCODE_PASSWORD_FILE=/absolute/path/to/password
 Environment=CODE_ANYWHERE_OPENCODE_STATE=/absolute/path/to/opencode-work.sqlite3
 Environment=CODE_ANYWHERE_OPENCODE_PUBLIC_URL=https://your-external-domain
