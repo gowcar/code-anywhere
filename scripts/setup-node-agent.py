@@ -9,6 +9,10 @@ import re
 import secrets
 import shlex
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.node_agent.manage import config_path
 
 
 REMOTE_INSTALL = r'''
@@ -59,7 +63,7 @@ def main():
         parser.error("Use existing simple SSH aliases and alphanumeric project/node IDs")
     repository = Path(__file__).resolve().parents[1]
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repository, text=True).strip()
-    config = Path.home() / ".config/code-anywhere/nodes" / (args.project + ".json")
+    config = config_path(Path.home() / ".config/code-anywhere/nodes", args.project, args.node)
     config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     config.parent.chmod(0o700)
     previous = json.loads(config.read_text()) if config.exists() else {}

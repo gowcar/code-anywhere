@@ -18,6 +18,23 @@ files on both hosts. It preserves other projects' grants and does not install an
 OpenCode server or modify a checkout on the node. Its output identifies the
 proxy config and local release directory for the project-specific MCP command.
 
+One project may use several computers. Install each with a distinct `--node`
+and its existing SSH alias. Grants are stored per project and node; installing a
+second node preserves the first node's signing secret and connection. Existing
+single-node configuration paths remain valid.
+
+```bash
+python3 -m src.node_agent.manage list --project watch-project
+python3 -m src.node_agent.manage attach --directory /server/context/project \
+  --config /private/nodes/watch-project--build-mac.json
+```
+
+Each attachment has a distinct MCP name, such as `node_work_mac` and
+`node_build_mac`, and its own Project Grant. The model chooses the named tool
+for the intended computer. Reattaching the same grant is idempotent and keeps
+an existing MCP name. An SSH alias alone does not authorize installing on a
+different computer: the operator explicitly supplies the target and root.
+
 The Mac runs `python3 -m src.node_agent daemon --config … --state … --socket …`
 under launchd. A project-local MCP runs
 `python3 -m src.node_agent mcp --config …` on myserver. That proxy opens one SSH
