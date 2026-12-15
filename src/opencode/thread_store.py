@@ -7,6 +7,8 @@ import sqlite3
 import time
 import uuid
 
+SEQUENCE_STRIDE = 1_000_000_000
+
 
 class ThreadStore:
     def __init__(self, path: Path):
@@ -22,7 +24,8 @@ class ThreadStore:
                 active_sid TEXT UNIQUE NOT NULL, directory TEXT NOT NULL,
                 title TEXT NOT NULL, brain TEXT NOT NULL, created REAL NOT NULL,
                 rotate_after INTEGER NOT NULL DEFAULT 3, compactions INTEGER NOT NULL DEFAULT 0,
-                retry_at REAL NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0
+                retry_at REAL NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
+                settings_revision INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS thread_generations (
                 sid TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES logical_threads(id),
@@ -47,6 +50,10 @@ class ThreadStore:
             );
             CREATE TABLE IF NOT EXISTS thread_hidden_messages (id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS thread_message_owners (id TEXT PRIMARY KEY, sid TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS thread_settings (
+                thread_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+                revision INTEGER NOT NULL, PRIMARY KEY(thread_id,key)
+            );
         """)
 
     def close(self):
@@ -83,6 +90,10 @@ class ThreadStore:
         return [dict(r) for r in self.db.execute(
             'SELECT * FROM thread_generations WHERE thread_id=? ORDER BY generation', (thread_id,))]
 
+    def generation(self, sid):
+        row = self.db.execute('SELECT * FROM thread_generations WHERE sid=?', (sid,)).fetchone()
+        return dict(row) if row else None
+
     def rotation(self, thread_id):
         row = self.db.execute("SELECT * FROM thread_rotations WHERE thread_id=? AND phase NOT IN ('done','cancelled')",
                               (thread_id,)).fetchone()
@@ -113,19 +124,25 @@ class ThreadStore:
             self.db.execute('INSERT OR IGNORE INTO thread_generations VALUES (?,?,?,?)',
                             (rotation['new_sid'], rotation['thread_id'], generation, 'preparing'))
 
-    def cutover(self, rotation):
+    def cutover(self, rotation, *, settings_revision=None):
         """One transaction changes the pointer and its generation states."""
         with self.db:
+            if settings_revision is not None and self.by_id(rotation['thread_id'])['settings_revision'] != settings_revision:
+                return False
             changed = self.db.execute('''UPDATE logical_threads SET active_sid=?,compactions=0,failures=0,retry_at=0
                 WHERE id=? AND active_sid=?''',
                 (rotation['new_sid'], rotation['thread_id'], rotation['old_sid'])).rowcount
             if not changed:
                 if self.by_id(rotation['thread_id'])['active_sid'] != rotation['new_sid']:
                     raise RuntimeError('Concurrent thread cutover')
-                return
+                return True
             self.db.execute("UPDATE thread_generations SET state='archived' WHERE sid=?", (rotation['old_sid'],))
             self.db.execute("UPDATE thread_generations SET state='active' WHERE sid=?", (rotation['new_sid'],))
             self.db.execute("UPDATE thread_rotations SET phase='cleanup',error=NULL,retry_at=0 WHERE id=?", (rotation['id'],))
+            if settings_revision is not None:
+                self.db.execute('DELETE FROM thread_settings WHERE thread_id=? AND revision<=?',
+                                (rotation['thread_id'], settings_revision))
+            return True
 
     def observe_compactions(self, sid, ids, *, baseline=False):
         thread = self.resolve(sid)
@@ -167,6 +184,13 @@ class ThreadStore:
             return self.db.execute("UPDATE thread_inputs SET state='cancelled' WHERE id=? AND thread_id=? AND native_sid IS NULL AND state='pending'",
                                    (mid, thread_id)).rowcount > 0
 
+    def cancel_inputs(self, thread_id):
+        with self.db:
+            rows = self.inputs(thread_id)
+            self.db.execute("UPDATE thread_inputs SET state='cancelled' WHERE thread_id=? AND state='pending'", (thread_id,))
+            self.db.execute('UPDATE logical_threads SET compactions=0 WHERE id=?', (thread_id,))
+            return rows
+
     def hide(self, *ids):
         with self.db:
             self.db.executemany('INSERT OR IGNORE INTO thread_hidden_messages VALUES (?)', [(mid,) for mid in ids])
@@ -194,6 +218,24 @@ class ThreadStore:
             self.db.execute('UPDATE logical_threads SET failures=?,retry_at=? WHERE id=?',
                             (failures, time.time() + min(900, 30 * 2 ** min(failures, 5)), rotation['thread_id']))
 
+    def set_settings(self, thread_id, values):
+        with self.db:
+            self.db.execute('UPDATE logical_threads SET settings_revision=settings_revision+1 WHERE id=?', (thread_id,))
+            revision = self.by_id(thread_id)['settings_revision']
+            for key, value in values.items():
+                self.db.execute('INSERT OR REPLACE INTO thread_settings VALUES (?,?,?,?)',
+                                (thread_id, key, json.dumps(value), revision))
+            if 'title' in values:
+                self.db.execute('UPDATE logical_threads SET title=? WHERE id=?', (values['title'], thread_id))
+
+    def settings(self, thread_id):
+        return {r['key']: json.loads(r['value']) for r in self.db.execute(
+            'SELECT key,value FROM thread_settings WHERE thread_id=?', (thread_id,))}
+
+    def settings_applied(self, thread_id, revision):
+        with self.db:
+            self.db.execute('DELETE FROM thread_settings WHERE thread_id=? AND revision<=?', (thread_id, revision))
+
 
 def project_identity(value, store: ThreadStore):
     """Rewrite protocol identity fields, never arbitrary text/tool/file contents."""
@@ -205,7 +247,7 @@ def project_identity(value, store: ThreadStore):
     for key, item in value.items():
         target = store.resolve(key) if key.startswith('ses_') else None
         output_key = target['canonical_sid'] if target else key
-        if key in {'id', 'sessionID', 'parentID'} and isinstance(item, str) and item.startswith('ses_'):
+        if key in {'id', 'sessionID', 'parentID', 'aggregateID'} and isinstance(item, str) and item.startswith('ses_'):
             thread = store.resolve(item)
             result[output_key] = thread['canonical_sid'] if thread else item
         elif key in {'text', 'summary', 'input', 'output', 'metadata', 'content'}:
@@ -213,4 +255,7 @@ def project_identity(value, store: ThreadStore):
             result[output_key] = item
         else:
             result[output_key] = project_identity(item, store)
+    if isinstance(value.get('aggregateID'), str) and isinstance(value.get('seq'), int):
+        if generation := store.generation(value['aggregateID']):
+            result['seq'] = generation['generation'] * SEQUENCE_STRIDE + value['seq']
     return result

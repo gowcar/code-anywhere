@@ -6,7 +6,9 @@ from contextlib import suppress
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
+import tempfile
 import time
 
 from .client import OpenCodeError
@@ -36,6 +38,32 @@ class Brain:
         if not text.strip() or len(text.encode()) > 64 * 1024:
             raise ValueError('External brain checkpoint is empty or too large')
         return text
+
+    async def write(self, spec, text):
+        if spec.get('node_config'):
+            from src.node_agent.proxy import NodeConnection
+            connection = NodeConnection(spec['node_config'])
+            try:
+                await connection.call('fs.write', {'path': spec['path'], 'content': text})
+            finally:
+                await connection.close()
+        else:
+            path = Path(spec['path'])
+            fd, temporary = tempfile.mkstemp(prefix='.ca-handoff-', dir=path.parent)
+            try:
+                with os.fdopen(fd, 'w') as output:
+                    output.write(text)
+                    output.flush()
+                    os.fsync(output.fileno())
+                os.replace(temporary, path)
+                directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            finally:
+                with suppress(FileNotFoundError):
+                    os.unlink(temporary)
 
 
 def busy(info):
@@ -81,10 +109,25 @@ class ThreadRuntime:
         self.store.observe_compactions(sid, [m['id'] for m in page['data'] if m.get('status') == 'completed'], baseline=baseline)
 
     async def drain(self, thread):
+        await self.drain_settings(thread)
         for item in self.store.inputs(thread['id']):
             target = self.store.target(item['id'], thread['active_sid'])
             await self.client.request('POST', f'/api/session/{target}/prompt', body=json.loads(item['payload']))
             self.store.delivered(item['id'])
+
+    async def apply_settings(self, sid, values):
+        for key in ('model', 'agent'):
+            if key in values:
+                await self.client.request('POST', f'/api/session/{sid}/{key}', body={key: values[key]})
+        patch = {k: v for k, v in values.items() if k not in {'model', 'agent'}}
+        if patch:
+            await self.client.request('PATCH', f'/api/session/{sid}', body=patch)
+
+    async def drain_settings(self, thread):
+        while values := self.store.settings(thread['id']):
+            current = self.store.by_id(thread['id'])
+            await self.apply_settings(current['active_sid'], values)
+            self.store.settings_applied(thread['id'], current['settings_revision'])
 
     async def step(self, tid):
         async with self.locks.setdefault(tid, asyncio.Lock()):
@@ -106,9 +149,9 @@ class ThreadRuntime:
                 # Keep the saved phase and deterministic message IDs for restart.
                 raise
             except Exception as exc:
-                log.warning('Thread step failed thread=%s phase=%s error=%s',
-                            tid, (rotation or {}).get('phase'), type(exc).__name__)
                 current = self.store.rotation(tid)
+                log.warning('Thread step failed thread=%s phase=%s error=%s',
+                            tid, (current or {}).get('phase'), type(exc).__name__)
                 if current:
                     now = self.store.by_id(tid)
                     if current['phase'] == 'pending':
@@ -119,9 +162,8 @@ class ThreadRuntime:
                         self.store.phase(current['id'], 'cleanup', error=type(exc).__name__, retry_at=time.time() + 10)
 
     async def rollback(self, rotation, reason):
-        for sid in (rotation['old_sid'], rotation['new_sid']):
-            with suppress(Exception):
-                await self.client.interrupt(sid)
+        with suppress(Exception):
+            await self.client.interrupt(rotation['new_sid'])
         with suppress(Exception):
             await self.client.request('PATCH', f"/api/session/{rotation['new_sid']}", body={'archived': True})
         self.store.failed(rotation, reason)
@@ -134,8 +176,13 @@ class ThreadRuntime:
         rotation = self.store.rotation(tid)
         if rotation and self.store.by_id(tid)['active_sid'] == rotation['old_sid']:
             await self.rollback(rotation, 'UserInterrupted')
-        for row in self.store.inputs(tid):
-            self.store.cancel_input(row['id'], tid)
+        rows = self.store.cancel_inputs(tid)
+        targets = {self.store.by_id(tid)['active_sid'], *(r['native_sid'] for r in rows if r['native_sid'])}
+        for sid in targets:
+            with suppress(Exception):
+                inbox = await self.client.request('GET', f'/api/session/{sid}/inbox')
+                for item in inbox['data']:
+                    await self.client.request('DELETE', f"/api/session/{sid}/inbox/{item['id']}")
 
     async def internal_prompt(self, sid, text, mid, expected):
         self.store.hide(mid)
@@ -173,7 +220,9 @@ class ThreadRuntime:
         if phase == 'pending':
             info = await self.client.session(old)
             inbox = await self.client.request('GET', f'/api/session/{old}/inbox')
-            if busy(info) or inbox['data'] or info.get('time', {}).get('archived'):
+            jobs = await self.client.request('GET', '/api/experimental/job',
+                                              params={'sessionID': old, 'descendants': 'true', 'status': 'running'})
+            if busy(info) or inbox['data'] or jobs['data'] or info.get('time', {}).get('archived'):
                 return
             data['settings'] = {k: info[k] for k in ('model', 'agent', 'permissions') if k in info}
             self.store.phase(rid, 'handoff', data=data)
@@ -181,21 +230,36 @@ class ThreadRuntime:
         if phase == 'handoff':
             brain = json.loads(thread['brain'])
             marker = 'CA_HANDOFF:' + rid
-            reply = await self.internal_prompt(old,
-                'This is a controlled context handoff for the same long-lived conversation. '
-                'Do not start new project work. Save a concise checkpoint in the authoritative external brain at '
-                f"{brain['path']}. Follow this project's local or Node access rules. Create recon/ only inside the "
-                'authorized project if missing. Preserve completed work, the current objective, unresolved user input, '
-                'constraints and the exact next action. Keep PROGRESS concise and move stable knowledge to wiki. '
-                f'Include the exact handoff marker {marker} in that file. '
-                f'After the write succeeds reply only {marker}:CONTINUE if authorized work remains, '
-                f'or {marker}:IDLE if waiting for a new user request. Do not claim success before writing.',
-                'msg_ca_handoff_' + rid, marker)
-            checkpoint = await self.brain.read(brain)
-            if marker not in checkpoint:
-                raise RuntimeError('External brain did not confirm this handoff')
-            data.update(checkpoint=checkpoint, digest=hashlib.sha256(checkpoint.encode()).hexdigest(),
-                        continue_work=marker + ':CONTINUE' in reply)
+            if 'checkpoint' not in data:
+                previous = await self.brain.read(brain)
+                generated = await self.client.request('POST', f'/api/session/{old}/generate', body={'prompt':
+                    'Prepare a controlled handoff of this same long-lived conversation. Return text only; do not '
+                    'call tools or start new work. Your response will be written by the coordinator, not by you, '
+                    f"to the authoritative external brain {brain['path']}. Return a complete concise Markdown "
+                    'replacement preserving the project context, wiki references, important facts, user constraints '
+                    'and decisions. Include sections for current objective, completed answers (do not repeat), '
+                    'unresolved user input, remaining work and the exact next action. Preserve the existing '
+                    'PROGRESS headings, including 当前位置 when present; use the same language as the existing file. '
+                    'Do not include credentials. At most 250 lines and 32 KiB. '
+                    f'First line must be {marker}:CONTINUE if authorized unfinished work remains, or '
+                    f'{marker}:IDLE if waiting for a new user request. Do not wrap the result in code fences. '
+                    'Include that marker in the saved checkpoint.\n\nExisting authoritative checkpoint:\n' + previous},
+                    timeout=self.prompt_timeout)
+                checkpoint = generated['data']['text'].strip() + '\n'
+                if (marker not in checkpoint.splitlines()[0] or len(checkpoint) < 100
+                        or len(checkpoint.splitlines()) > 250 or len(checkpoint.encode()) > 64 * 1024):
+                    raise RuntimeError('Generated checkpoint failed validation')
+                data.update(checkpoint=checkpoint, digest=hashlib.sha256(checkpoint.encode()).hexdigest(),
+                            previous_digest=hashlib.sha256(previous.encode()).hexdigest(),
+                            continue_work=marker + ':CONTINUE' in checkpoint.splitlines()[0])
+                self.store.phase(rid, 'handoff', data=data)
+            current = await self.brain.read(brain)
+            if current != data['checkpoint']:
+                if hashlib.sha256(current.encode()).hexdigest() != data['previous_digest']:
+                    raise RuntimeError('External brain changed concurrently; refusing to overwrite it')
+                await self.brain.write(brain, data['checkpoint'])
+            if await self.brain.read(brain) != data['checkpoint']:
+                raise RuntimeError('External brain write was not confirmed')
             self.store.phase(rid, 'creating', data=data)
             phase = 'creating'
         if phase == 'creating':
@@ -215,11 +279,29 @@ class ThreadRuntime:
             self.store.phase(rid, 'bootstrap', data=data)
             phase = 'bootstrap'
         if phase == 'bootstrap':
-            ready = 'CA_READY:' + rid + ':' + data['digest']
-            await self.internal_prompt(new,
-                'Read the supplied external-brain checkpoint in your session context. This is a readiness check only; '
-                'do not run tools, edit files or continue work yet. Confirm you can resume the saved objective and '
-                f'constraints by replying exactly: {ready}', 'msg_ca_ready_' + rid, ready)
+            old_info = await self.client.session(old)
+            settings = {k: old_info[k] for k in ('model', 'agent', 'permissions', 'title', 'metadata') if k in old_info}
+            settings.update(self.store.settings(thread['id']))
+            settings['metadata'] = {**settings.get('metadata', {}), 'code_anywhere_thread': thread['id'],
+                                    'code_anywhere_canonical_session': thread['canonical_sid'],
+                                    'code_anywhere_predecessor': old}
+            revision = self.store.by_id(thread['id'])['settings_revision']
+            if settings.get('archived'):
+                raise RuntimeError('Thread was archived while preparing')
+            # Model/agent changes made during handoff must be probed too.
+            await self.apply_settings(new, {k: v for k, v in settings.items() if k != 'permissions'})
+            await self.client.request('PATCH', f'/api/session/{new}', body={'permissions': DENY_TOOLS})
+            settings_hash = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:12]
+            ready = 'CA_READY:' + rid + ':' + data['digest'] + ':' + settings_hash
+            if data.get('ready_fingerprint') != ready:
+                probe = await self.client.request('POST', f'/api/session/{new}/generate', body={'prompt':
+                    'Read the supplied external-brain checkpoint in your session context. This is a readiness check '
+                    'only; do not call tools or continue work. Confirm you can resume the saved objective and '
+                    f'constraints by replying exactly: {ready}'}, timeout=self.prompt_timeout)
+                if ready not in probe['data']['text']:
+                    raise RuntimeError('Successor readiness was not confirmed')
+                data['ready_fingerprint'] = ready
+                self.store.phase(rid, 'bootstrap', data=data)
             # The successor must still be real and idle before restoring tools.
             info = await self.client.session(new)
             if busy(info):
@@ -228,8 +310,9 @@ class ThreadRuntime:
             if busy(old_info) or (await self.client.request('GET', f'/api/session/{old}/inbox'))['data']:
                 raise RuntimeError('Predecessor received unaccounted input')
             await self.client.request('PATCH', f'/api/session/{new}',
-                                      body={'permissions': data['settings'].get('permissions', [])})
-            self.store.cutover(rotation)
+                                      body={'permissions': settings.get('permissions', [])})
+            if not self.store.cutover(rotation, settings_revision=revision):
+                return
             phase = 'cleanup'
         if phase == 'cleanup':
             canonical = thread['canonical_sid']

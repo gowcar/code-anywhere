@@ -1,0 +1,180 @@
+import asyncio
+import copy
+import json
+from pathlib import Path
+import re
+import tempfile
+from types import SimpleNamespace
+import unittest
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from src.opencode.client import OpenCodeError
+from src.opencode.thread_gateway import ThreadGateway, RAW_PREFIX
+from src.opencode.thread_store import ThreadStore
+from tests.test_opencode_thread_runtime import Native, FakeBrain
+
+
+class GatewayTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = ThreadStore(Path(self.temp.name) / 'state.db')
+        self.native = Native(self.temp.name, FakeBrain())
+        self.thread = self.store.register(self.native.sessions['ses_old'], {'path': '/project/recon/PROGRESS.md'})
+        self.events = []
+        native_request = self.native.request
+        async def paginated(method, path, *, body=None, params=None, timeout=None):
+            data = await native_request(method, path, body=body, params=params, timeout=timeout)
+            if method == 'GET' and path.endswith('/message'):
+                offset = int((params or {}).get('cursor', '0'))
+                rows = data['data']
+                if (params or {}).get('cursor'):
+                    # Test cursors encode their order; native cursors are opaque.
+                    if offset < 0:
+                        rows.reverse()
+                        offset = -offset
+                limit = int((params or {}).get('limit', '50'))
+                result = {'data': rows[offset:offset + limit], 'cursor': {}}
+                if offset + limit < len(rows):
+                    next_offset = offset + limit
+                    if (params or {}).get('order') == 'desc' or int((params or {}).get('cursor', '0')) < 0:
+                        next_offset = -next_offset
+                    result['cursor']['next'] = str(next_offset)
+                return result
+            return data
+        self.native.request = paginated
+        native_app = web.Application()
+        native_app.router.add_route('*', '/{path:.*}', self.native_http)
+        self.upstream = TestServer(native_app)
+        await self.upstream.start_server()
+        self.gateway = ThreadGateway(str(self.upstream.make_url('')).rstrip('/'), self.native, self.store,
+                                     SimpleNamespace(wake=asyncio.Event()))
+        self.http = TestClient(TestServer(self.gateway.app()))
+        await self.http.start_server()
+
+    async def asyncTearDown(self):
+        await self.http.close()
+        await self.upstream.close()
+        self.store.close()
+        self.temp.cleanup()
+
+    async def native_http(self, request):
+        if request.path == '/':
+            return web.Response(text='<html>unmodified native UI</html>', content_type='text/html')
+        if request.headers.get('Authorization') != 'Basic test':
+            return web.Response(status=401)
+        if request.path == '/api/info':
+            return web.json_response({'version': '2.5.1'})
+        if request.path == '/api/event':
+            return web.Response(text=''.join('data: ' + json.dumps(e) + '\n\n' for e in self.events),
+                                content_type='text/event-stream')
+        if request.path == '/api/session' and request.method == 'GET':
+            rows = list(copy.deepcopy(self.native.sessions).values())
+            archive = request.query.get('archived')
+            if archive is not None:
+                rows = [s for s in rows if bool(s.get('time', {}).get('archived')) == (archive == 'true')]
+            return web.json_response({'data': rows, 'cursor': {}})
+        if request.path == '/api/session/active':
+            return web.json_response({'data': {sid: {'marker': sid} for sid in self.native.sessions}})
+        match = re.match(r'/api/session/(ses_[^/]+)$', request.path)
+        if match and request.method == 'GET':
+            return web.json_response({'data': await self.native.session(match[1])})
+        try:
+            data = await self.native.request(request.method, request.path,
+                                             body=await request.json() if request.can_read_body else None,
+                                             params=dict(request.query))
+            return web.Response(status=204) if data is None else web.json_response(data)
+        except OpenCodeError as exc:
+            return web.Response(status=exc.status)
+
+    async def get(self, path, **kwargs):
+        return await self.http.get(path, headers={'Authorization': 'Basic test'}, **kwargs)
+
+    def cutover(self):
+        rotation = self.store.request_rotation(self.thread['id'])
+        self.store.preparing(rotation)
+        new = rotation['new_sid']
+        self.native.sessions[new] = {**copy.deepcopy(self.native.sessions['ses_old']), 'id': new}
+        self.native.sessions['ses_old']['time']['archived'] = 1
+        self.native.messages[new] = []
+        self.store.cutover(rotation)
+        self.store.phase(rotation['id'], 'done')
+        return new
+
+    async def test_local_routes_require_native_auth_and_assets_are_unchanged(self):
+        response = await self.http.get('/api/session/ses_old/message')
+        self.assertEqual(response.status, 401)
+        response = await self.http.get('/')
+        self.assertEqual(await response.text(), '<html>unmodified native UI</html>')
+
+    async def test_same_native_route_and_default_list_survive_backend_session_replacement(self):
+        before = await (await self.get('/api/session/ses_old')).json()
+        new = self.cutover()
+        after = await (await self.get('/api/session/ses_old')).json()
+        listing = await (await self.get('/api/session?archived=false')).json()
+        self.assertEqual(before['data']['id'], after['data']['id'])
+        self.assertEqual([s['id'] for s in listing['data']], ['ses_old'])
+        self.assertNotEqual(new, 'ses_old')
+        self.assertEqual(after['data']['title'], 'Project')
+
+    async def test_history_paginates_across_generations_without_showing_control_prompts(self):
+        new = self.cutover()
+        self.native.messages['ses_old'] += [{'id': 'msg_hidden', 'type': 'user', 'text': 'handoff'}]
+        self.store.hide('msg_hidden')
+        self.native.messages[new] = [{'id': 'msg_new', 'type': 'user', 'text': 'new conversation input'}]
+        page = await (await self.get('/api/session/ses_old/message?order=asc&limit=1')).json()
+        self.assertEqual([m['id'] for m in page['data']], ['msg_original'])
+        page2 = await (await self.get('/api/session/ses_old/message', params={'cursor': page['cursor']['next'], 'limit': '1'})).json()
+        self.assertEqual([m['id'] for m in page2['data']], ['msg_new'])
+        self.assertFalse(page2['cursor'])
+
+    async def test_native_prompt_response_is_durable_and_retry_does_not_duplicate(self):
+        body = {'id': 'msg_frontend', 'text': 'work', 'delivery': 'steer'}
+        for _ in range(2):
+            response = await self.http.post('/api/session/ses_old/prompt', json=body, headers={'Authorization': 'Basic test'})
+            self.assertEqual(response.status, 200)
+            data = (await response.json())['data']
+            self.assertEqual(data['sessionID'], 'ses_old')
+            self.assertEqual(data['payload']['text'], 'work')
+        self.assertEqual(len(self.store.inputs(self.thread['id'])), 1)
+        self.assertEqual(self.native.user_prompts, [])
+
+    async def test_sse_uses_the_same_public_session_id_after_rotation(self):
+        new = self.cutover()
+        self.events = [{'id': 'evt_a', 'type': 'session.text.delta',
+            'durable': {'aggregateID': new, 'seq': 3, 'version': 1}, 'data': {
+            'sessionID': new, 'assistantMessageID': 'msg_answer', 'ordinal': 0, 'delta': 'hello'}}]
+        response = await self.get('/api/event')
+        event = json.loads((await response.text()).removeprefix('data: ').strip())
+        self.assertEqual(event['data']['sessionID'], 'ses_old')
+        self.assertEqual(event['data']['delta'], 'hello')
+        self.assertEqual(event['durable']['aggregateID'], 'ses_old')
+        self.assertGreater(event['durable']['seq'], 1_000_000_000)
+
+    async def test_old_archive_events_cannot_hide_the_current_thread(self):
+        self.cutover()
+        self.events = [{'id': 'evt_old', 'type': 'session.archived', 'data': {'sessionID': 'ses_old'}}]
+        response = await self.get('/api/event')
+        event = json.loads((await response.text()).removeprefix('data: ').strip())
+        self.assertEqual(event['data']['sessionID'], RAW_PREFIX + 'ses_old')
+
+    async def test_explicit_first_generation_archive_view_stays_separate_from_live_route(self):
+        self.cutover()
+        listing = await (await self.get('/api/session?archived=true')).json()
+        old_id = listing['data'][0]['id']
+        self.assertEqual(old_id, RAW_PREFIX + 'ses_old')
+        archive = await (await self.get('/api/session/' + old_id)).json()
+        self.assertEqual(archive['data']['id'], old_id)
+        self.assertTrue(archive['data']['time']['archived'])
+
+    async def test_active_record_does_not_merge_predecessor_state_into_successor(self):
+        new = self.cutover()
+        data = await (await self.get('/api/session/active')).json()
+        self.assertEqual(data['data'], {'ses_old': {'marker': new}})
+
+    async def test_title_changes_survive_native_204_response(self):
+        response = await self.http.patch('/api/session/ses_old', json={'title': 'Renamed'},
+                                          headers={'Authorization': 'Basic test'})
+        self.assertEqual(response.status, 204)
+        self.assertEqual(self.store.resolve('ses_old')['title'], 'Renamed')

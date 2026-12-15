@@ -49,8 +49,9 @@ class OpenCodeClient:
             await self.http.close()
             self.http = None
 
-    async def request(self, method, path, *, body=None, params=None):
-        async with self.http.request(method, self.url + path, json=body, params=params) as response:
+    async def request(self, method, path, *, body=None, params=None, timeout=None):
+        options = {'timeout': aiohttp.ClientTimeout(total=timeout)} if timeout is not None else {}
+        async with self.http.request(method, self.url + path, json=body, params=params, **options) as response:
             if response.status >= 400:
                 # Only the status is safe to report; even upstream error messages
                 # can contain model request payloads and keys.

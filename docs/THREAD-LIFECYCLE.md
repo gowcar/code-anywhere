@@ -20,3 +20,11 @@ must remain available across generations while model context starts fresh.
 
 Directory creation and the Guardian `/new` project wizard are separate follow-up
 work. The current task is continuous use of existing Threads.
+
+Implementation verification now includes a real isolated native-model handoff:
+the public session route stayed fixed, a queued message reached the successor,
+an external-brain fact survived, the model context was fresh, the default list
+contained one entry, and history/export plus real SSE deltas continued. Production
+is not switched yet. The coordinator uses native transient generation to prepare
+checkpoints, then writes and rereads the authoritative file itself; it does not
+ask the old model to invoke file tools during a background rotation.

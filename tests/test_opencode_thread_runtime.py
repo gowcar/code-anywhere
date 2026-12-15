@@ -14,9 +14,14 @@ from src.opencode.thread_store import ThreadStore
 
 class FakeBrain:
     text = 'original external brain'
+    writes = True
 
     async def read(self, spec):
         return self.text
+
+    async def write(self, spec, text):
+        if self.writes:
+            self.text = text
 
 
 class Native:
@@ -32,6 +37,7 @@ class Native:
         self.handoff_writes = True
         self.archive_fails = False
         self.user_prompts = []
+        self.running_jobs = []
         self.interrupt = AsyncMock()
 
     async def session(self, sid):
@@ -39,12 +45,14 @@ class Native:
             raise OpenCodeError(404, 'not found')
         return copy.deepcopy(self.sessions[sid])
 
-    async def request(self, method, path, *, body=None, params=None):
+    async def request(self, method, path, *, body=None, params=None, timeout=None):
         self.calls.append((method, path, copy.deepcopy(body)))
         if method == 'POST' and path == '/api/session':
             self.sessions.setdefault(body['id'], {**copy.deepcopy(body), 'time': {}})
             self.messages.setdefault(body['id'], [])
             return {'data': self.sessions[body['id']]}
+        if path == '/api/experimental/job':
+            return {'data': self.running_jobs}
         sid = re.search(r'/session/(ses_[^/]+)', path)[1]
         if sid not in self.sessions:
             raise OpenCodeError(404, 'not found')
@@ -57,6 +65,15 @@ class Native:
             return {'data': copy.deepcopy(rows), 'cursor': {}}
         if path.endswith('/inbox'):
             return {'data': []}
+        if path.endswith('/generate'):
+            if 'CA_HANDOFF:' in body['prompt']:
+                marker = re.search(r'CA_HANDOFF:[a-f0-9]+', body['prompt'])[0]
+                text = marker + ':IDLE\n## Current objective\n' + 'Preserve the acceptance objective and all user constraints. ' * 3
+                return {'data': {'text': text}}
+            return {'data': {'text': 'not ready' if self.ready_fails else body['prompt'].split('replying exactly: ')[1]}}
+        if method == 'POST' and path.endswith(('/model', '/agent')):
+            self.sessions[sid].update(copy.deepcopy(body))
+            return None
         if '/instructions/entries/' in path:
             self.entries[sid] = body['value']
             return None
@@ -119,7 +136,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('only direct', self.native.entries['ses_old'])
         old_notice = self.native.messages['ses_old'][-1]['content'][0]['text']
         self.assertIn('本会话已归档', old_notice)
-        self.assertTrue(self.store.hidden('msg_ca_ready_' + rot['id']))
+        self.assertNotIn('CA_READY', json.dumps(self.native.messages[rot['new_sid']]))
 
     async def test_failed_readiness_preserves_old_session_and_delivers_queued_user_input_there(self):
         self.native.ready_fails = True
@@ -139,7 +156,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.native.user_prompts, [('ses_old', 'msg_during', 'user sent during handoff')])
 
     async def test_missing_external_brain_proof_never_creates_successor(self):
-        self.native.handoff_writes = False
+        self.brain.writes = False
         await self.rotate()
         self.assertEqual(list(self.native.sessions), ['ses_old'])
         self.assertEqual(self.store.resolve('ses_old')['active_sid'], 'ses_old')
@@ -172,10 +189,24 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.native.interrupt.assert_not_awaited()
         self.assertEqual(list(self.native.sessions), ['ses_old'])
 
+    async def test_background_subagents_and_jobs_finish_before_rotation(self):
+        self.native.running_jobs = [{'id': 'job_a', 'kind': 'subagent', 'status': 'running'}]
+        await self.rotate()
+        self.assertEqual(self.store.rotation(self.thread['id'])['phase'], 'pending')
+        self.native.interrupt.assert_not_awaited()
+
+    async def test_stop_cancels_uncertain_assigned_inputs_instead_of_resending_them(self):
+        self.store.enqueue(self.thread, {'id': 'msg_uncertain', 'text': 'do work'})
+        self.store.target('msg_uncertain', 'ses_old')
+        await self.runtime.abort(self.thread['id'])
+        await self.runtime.step(self.thread['id'])
+        self.assertEqual(self.native.user_prompts, [])
+        self.assertEqual(self.store.inputs(self.thread['id']), [])
+
     async def test_restarting_after_ready_prompt_does_not_send_a_second_checkpoint(self):
         rot = self.store.request_rotation(self.thread['id'])
         original = self.store.cutover
-        def crash(rotation):
+        def crash(rotation, **kwargs):
             raise asyncio.CancelledError()
         self.store.cutover = crash
         with patch('src.opencode.thread_runtime.asyncio.sleep', new=AsyncMock()), self.assertRaises(asyncio.CancelledError):
@@ -184,6 +215,6 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.store.cutover = original
         with patch('src.opencode.thread_runtime.asyncio.sleep', new=AsyncMock()):
             await self.runtime.step(self.thread['id'])
-        actual = [m for m in self.native.messages[rot['new_sid']] if m['id'] == 'msg_ca_ready_' + rot['id']]
+        actual = [c for c in self.native.calls if c[1] == f"/api/session/{rot['new_sid']}/generate"]
         self.assertEqual(len(actual), 1)
         self.assertEqual(self.store.resolve('ses_old')['active_sid'], rot['new_sid'])
