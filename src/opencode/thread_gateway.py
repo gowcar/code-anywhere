@@ -299,6 +299,7 @@ class ThreadGateway:
                     return web.Response(status=204)
             if suffix == '/interrupt' and request.method == 'POST' and self.runtime:
                 await self.runtime.abort(thread['id'])
+                thread = self.store.by_id(thread['id'])
             native = thread['active_sid']
             if suffix.startswith('/message/') and request.method == 'GET':
                 mid = suffix.rsplit('/', 1)[-1]

@@ -25,6 +25,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.events = []
         self.idle_stream = False
         self.idle_events = []
+        self.interrupt_targets = []
         native_request = self.native.request
         async def paginated(method, path, *, body=None, params=None, timeout=None):
             data = await native_request(method, path, body=body, params=params, timeout=timeout)
@@ -87,6 +88,9 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             return web.json_response({'data': rows, 'cursor': {}})
         if request.path == '/api/session/active':
             return web.json_response({'data': {sid: {'marker': sid} for sid in self.native.sessions}})
+        if request.path.endswith('/interrupt'):
+            self.interrupt_targets.append(request.path.split('/')[3])
+            return web.json_response({'interrupted': True})
         match = re.match(r'/api/session/(ses_[^/]+)$', request.path)
         if match and request.method == 'GET':
             return web.json_response({'data': await self.native.session(match[1])})
@@ -249,3 +253,13 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         text = await response.text()
         self.assertIn(': heartbeat\n\n', text)
         self.assertNotIn('data:', text)
+
+    async def test_stop_uses_the_current_generation_when_cutover_interleaves(self):
+        async def abort(tid):
+            self.cutover()
+        self.gateway.runtime.abort = abort
+        response = await self.http.post('/api/session/ses_old/interrupt',
+                                       headers={'Authorization': 'Basic test'})
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.interrupt_targets, [self.store.by_id(self.thread['id'])['active_sid']])
+        self.assertNotEqual(self.interrupt_targets, ['ses_old'])
