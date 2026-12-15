@@ -40,6 +40,7 @@ class ThreadGateway:
         self.upstream, self.client, self.store, self.runtime = upstream.rstrip('/'), client, store, runtime
         self.http = None
         self.project_roots = [Path(p).expanduser().resolve() for p in project_roots]
+        self.heartbeat_seconds = 15
 
     async def adopt(self, info):
         if info.get('parentID') or info.get('metadata', {}).get('code_anywhere_project_wizard'):
@@ -453,10 +454,25 @@ class ThreadGateway:
             stream = web.StreamResponse(headers={'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache',
                                                 'X-Accel-Buffering': 'no'})
             await stream.prepare(request)
+            events = decode_sse(response.content)
+            pending = asyncio.create_task(anext(events))
             try:
-                async for event in decode_sse(response.content):
+                while True:
+                    ready, _ = await asyncio.wait({pending}, timeout=self.heartbeat_seconds)
+                    if not ready:
+                        await stream.write(b': heartbeat\n\n')
+                        continue
+                    try:
+                        event = pending.result()
+                    except StopAsyncIteration:
+                        break
+                    pending = asyncio.create_task(anext(events))
                     if projected := self.event(event):
                         await stream.write(('data: ' + json.dumps(projected, ensure_ascii=False) + '\n\n').encode())
             except (ConnectionError, asyncio.CancelledError):
                 pass
+            finally:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+                await events.aclose()
             return stream

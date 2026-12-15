@@ -23,6 +23,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.native = Native(self.temp.name, FakeBrain())
         self.thread = self.store.register(self.native.sessions['ses_old'], {'path': '/project/recon/PROGRESS.md'})
         self.events = []
+        self.idle_stream = False
         native_request = self.native.request
         async def paginated(method, path, *, body=None, params=None, timeout=None):
             data = await native_request(method, path, body=body, params=params, timeout=timeout)
@@ -67,6 +68,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         if request.path == '/api/info':
             return web.json_response({'version': '2.5.1'})
         if request.path == '/api/event':
+            if self.idle_stream:
+                response = web.StreamResponse(headers={'Content-Type': 'text/event-stream'})
+                await response.prepare(request)
+                await asyncio.sleep(.08)
+                return response
             return web.Response(text=''.join('data: ' + json.dumps(e) + '\n\n' for e in self.events),
                                 content_type='text/event-stream')
         if request.path == '/api/session' and request.method == 'GET':
@@ -220,3 +226,11 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 'location': {'directory': str(project)}, **extra}, headers={'Authorization': 'Basic test'})
             self.assertEqual(response.status, 200)
             self.assertIsNone(self.store.resolve(sid))
+
+    async def test_idle_sse_sends_comment_heartbeats_without_fabricating_model_events(self):
+        self.gateway.heartbeat_seconds = .01
+        self.idle_stream = True
+        response = await self.get('/api/event')
+        text = await response.text()
+        self.assertIn(': heartbeat\n\n', text)
+        self.assertNotIn('data:', text)
