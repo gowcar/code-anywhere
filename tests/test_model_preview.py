@@ -81,4 +81,3 @@ class PreviewTests(unittest.IsolatedAsyncioTestCase):
                         {"common": ["gpt-sol"], "providers": {"gpt-sol": {"version": "gpt-6.2-sol", "provider": "missing"}}, "view": "tiers"}]:
             response = await self.client.post("/preview/models/preview-secret/api/profile", json=profile)
             self.assertEqual(response.status, 400)
-
