@@ -14,7 +14,7 @@ receipts, and the Gateway channel adapter.
 | Entrance | Address | State |
 | --- | --- | --- |
 | External Web/CLI | `https://work-ca.sxf.im` | Live; valid TLS; authenticated; browser and CLI tested |
-| Internal Web/CLI | `https://codeanywhere.buddy.shopee.io` | Live; private A directly to myserver; existing CertMS wildcard installed in OpenResty |
+| Internal Web/CLI | `https://codeanywhere.buddy.shopee.io` | Local TLS configured; domain lookup currently fails while the user handles DNS/ALB |
 | Telegram | `Work Code Anywhere · OpenCode` | Topic 28286, live |
 | Native HTTP Web/API | `http://10.71.1.34:8000` | OpenCode itself; authenticated API; local checks pass; Buddy SG7/SG10 container connection tests time out |
 
