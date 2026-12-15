@@ -1,7 +1,8 @@
 """Shared private drafts for CLI and future event runtimes.
 
-Only public response deltas belong in append/replace. Empty text uses native
-Thinking animation. Adapters stop drafts before persisting completed messages;
+Only public response deltas belong in append/replace. Until text arrives, use a
+visible pending label: some Telegram clients render empty drafts as blank bubbles.
+Adapters stop drafts before persisting completed messages;
 terminal reasoning is never scraped or exposed.
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ from telegram.error import BadRequest
 log = logging.getLogger("code-anywhere.telegram-ui")
 KEEPALIVE = 10.0
 UPDATE_GAP = 0.6
+PENDING_TEXT = "⏳ 正在处理…"
 
 
 def new_draft_id(topic_id: int) -> int:
@@ -93,7 +95,8 @@ class PrivateDrafts:
                 try:
                     await draft.bot.send_message_draft(
                         chat_id=draft.chat_id, message_thread_id=draft.topic_id,
-                        draft_id=draft.draft_id, text=draft.text,
+                        draft_id=draft.draft_id,
+                        text=draft.text if draft.text.strip() else PENDING_TEXT,
                         api_kwargs={"can_stop": True, "keep_on_stop": False},
                     )
                 except BadRequest:

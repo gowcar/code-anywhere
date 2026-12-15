@@ -30,7 +30,8 @@ class PrivateDraftTests(unittest.IsolatedAsyncioTestCase):
         self.presenter.begin(self.bot, 42, 7)
         await self.until_calls(1)
         first = self.bot.send_message_draft.call_args.kwargs
-        self.assertEqual(first["text"], "")
+        self.assertEqual(first["text"], telegram_ui.PENDING_TEXT)
+        self.assertEqual(self.presenter.turns[7].text, "")
         self.assertTrue(first["api_kwargs"]["can_stop"])
         self.presenter.append(7, "你好")
         await self.until_calls(2)
@@ -59,7 +60,17 @@ class PrivateDraftTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot.send_message_draft.await_count, count)
         self.presenter.begin(self.bot, 42, 7)
         await self.until_calls(count + 1)
-        self.assertEqual(self.bot.send_message_draft.call_args.kwargs["text"], "")
+        self.assertEqual(self.bot.send_message_draft.call_args.kwargs["text"], telegram_ui.PENDING_TEXT)
+
+    async def test_whitespace_snapshot_uses_pending_label_without_polluting_deltas(self):
+        self.presenter.begin(self.bot, 42, 7)
+        await self.until_calls(1)
+        self.presenter.replace(7, " \n\t")
+        await self.until_calls(2)
+        self.assertEqual(self.bot.send_message_draft.call_args.kwargs["text"], telegram_ui.PENDING_TEXT)
+        self.presenter.replace(7, "实际回复")
+        await self.until_calls(3)
+        self.assertEqual(self.bot.send_message_draft.call_args.kwargs["text"], "实际回复")
 
     async def test_group_chats_keep_existing_card_fallback(self):
         self.assertFalse(self.presenter.begin(self.bot, -100, 7))
