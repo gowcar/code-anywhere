@@ -41,4 +41,3 @@ class MultiNodeTests(unittest.TestCase):
         self.assertEqual(attach(project, first)["mcp_name"], one["mcp_name"])
         self.assertEqual(len(inventory(self.root, "watch-project")), 2)
         self.assertNotIn("secret", json.dumps(inventory(self.root, "watch-project")))
-
