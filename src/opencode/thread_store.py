@@ -21,7 +21,8 @@ class ThreadStore:
                 id TEXT PRIMARY KEY, canonical_sid TEXT UNIQUE NOT NULL,
                 active_sid TEXT UNIQUE NOT NULL, directory TEXT NOT NULL,
                 title TEXT NOT NULL, brain TEXT NOT NULL, created REAL NOT NULL,
-                rotate_after INTEGER NOT NULL DEFAULT 3, compactions INTEGER NOT NULL DEFAULT 0
+                rotate_after INTEGER NOT NULL DEFAULT 3, compactions INTEGER NOT NULL DEFAULT 0,
+                retry_at REAL NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS thread_generations (
                 sid TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES logical_threads(id),
@@ -115,7 +116,7 @@ class ThreadStore:
     def cutover(self, rotation):
         """One transaction changes the pointer and its generation states."""
         with self.db:
-            changed = self.db.execute('''UPDATE logical_threads SET active_sid=?,compactions=0
+            changed = self.db.execute('''UPDATE logical_threads SET active_sid=?,compactions=0,failures=0,retry_at=0
                 WHERE id=? AND active_sid=?''',
                 (rotation['new_sid'], rotation['thread_id'], rotation['old_sid'])).rowcount
             if not changed:
@@ -184,6 +185,14 @@ class ThreadStore:
     def rename(self, thread_id, title):
         with self.db:
             self.db.execute('UPDATE logical_threads SET title=? WHERE id=?', (title, thread_id))
+
+    def failed(self, rotation, reason):
+        with self.db:
+            self.db.execute("UPDATE thread_rotations SET phase='cancelled',error=? WHERE id=?", (reason, rotation['id']))
+            self.db.execute("UPDATE thread_generations SET state='abandoned' WHERE sid=?", (rotation['new_sid'],))
+            failures = self.by_id(rotation['thread_id'])['failures'] + 1
+            self.db.execute('UPDATE logical_threads SET failures=?,retry_at=? WHERE id=?',
+                            (failures, time.time() + min(900, 30 * 2 ** min(failures, 5)), rotation['thread_id']))
 
 
 def project_identity(value, store: ThreadStore):
