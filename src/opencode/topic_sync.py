@@ -8,6 +8,7 @@ from pathlib import Path
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest, Forbidden
 from src import renderer
+from .thread_store import conversation_url
 
 log = logging.getLogger(__name__)
 
@@ -82,7 +83,7 @@ class TopicSync:
                 self.store.mark(key + ':files')
         self.store.bind(self.chat_id, job['topic_id'], sid, thread['directory'])
         self.store.topic_phase(tid, 'bound')
-        url = self.public_url + '/thread/' + tid
+        url = conversation_url(self.public_url, sid)
         await self.bot.send_message(chat_id=self.chat_id, message_thread_id=job['topic_id'],
             text=f"{thread['title']} 已关联到长期 Thread。直接在这里继续对话；历史记录保留在 WebUI。",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('打开 WebUI', url=url)]]))

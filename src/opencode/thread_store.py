@@ -2,12 +2,20 @@
 from __future__ import annotations
 
 import json
+import base64
 from pathlib import Path
 import sqlite3
 import time
 import uuid
 
 SEQUENCE_STRIDE = 1_000_000_000
+
+
+def conversation_url(origin, canonical_sid):
+    """Use a native route: installed native service workers intercept SPA aliases."""
+    origin = origin.rstrip('/')
+    encoded = base64.urlsafe_b64encode(origin.encode()).decode().rstrip('=')
+    return f'{origin}/server/{encoded}/session/{canonical_sid}'
 
 
 class ThreadStore:

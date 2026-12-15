@@ -12,6 +12,7 @@ import tempfile
 import time
 
 from .client import OpenCodeError
+from .thread_store import conversation_url
 
 log = logging.getLogger(__name__)
 CHECKPOINT_KEY = 'code-anywhere-thread'
@@ -339,7 +340,7 @@ class ThreadRuntime:
             phase = 'cleanup'
         if phase == 'cleanup':
             canonical = thread['canonical_sid']
-            live_url = self.public_url + '/thread/' + thread['id']
+            live_url = conversation_url(self.public_url, canonical)
             notice = ('This native session has been archived. Continue in the current live conversation '
                       f'{canonical}, available at {live_url}. It is the same long-lived Thread; do not perform project work here. '
                       'If the user writes here, only direct them to that live conversation.')

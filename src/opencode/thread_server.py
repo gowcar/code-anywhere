@@ -56,7 +56,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s %(message)s')
     logging.getLogger('aiohttp.access').setLevel(logging.WARNING)
     web.run_app(make_app(config), host=config.get('host', '127.0.0.1'), port=config.get('port', 19457),
-                print=None, access_log=None)
+                print=None, access_log=None, shutdown_timeout=5)
 
 
 if __name__ == '__main__':

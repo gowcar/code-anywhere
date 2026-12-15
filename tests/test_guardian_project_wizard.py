@@ -11,6 +11,7 @@ from telegram.ext import ApplicationHandlerStop
 
 from src.guardian.project_wizard import ProjectWizard, valid_name
 from src.opencode.store import Store
+from src.opencode.thread_store import conversation_url
 
 
 class Client:
@@ -85,7 +86,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.bot.send_message.assert_awaited_once()
         self.assertEqual(len(self.client.sessions), 1)
         self.assertEqual(self.bindings()[0]['topic_id'], 90)
-        self.assertEqual(job['data']['web_url'], 'https://example.test/thread/thr_project')
+        self.assertEqual(job['data']['web_url'], conversation_url('https://example.test', job['data']['session_id']))
 
     async def test_existing_directory_is_never_adopted_or_overwritten(self):
         project = self.root / 'workspace' / self.job['data']['name']

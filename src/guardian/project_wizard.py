@@ -18,6 +18,7 @@ from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, CommandHa
 
 from src.opencode.client import OpenCodeClient
 from src.opencode.store import Store
+from src.opencode.thread_store import conversation_url
 
 log = logging.getLogger(__name__)
 
@@ -320,7 +321,7 @@ class ProjectWizard:
                 thread = (await client.request('POST', '/ca/threads', body={'session_id': data['session_id'],
                     'brain': {'path': str(Path(data['directory']) / 'recon/PROGRESS.md')}}))['data']
                 job = self.state.save(job, 'thread', logical_thread_id=thread['id'],
-                    web_url=config['public_url'].rstrip('/') + '/thread/' + thread['id'])
+                    web_url=conversation_url(config['public_url'], data['session_id']))
         data = job['data']
         bridge = Store(Path(config['bridge_state']))
         try:
