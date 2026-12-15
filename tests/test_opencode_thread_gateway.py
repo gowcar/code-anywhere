@@ -24,6 +24,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.thread = self.store.register(self.native.sessions['ses_old'], {'path': '/project/recon/PROGRESS.md'})
         self.events = []
         self.idle_stream = False
+        self.idle_events = []
         native_request = self.native.request
         async def paginated(method, path, *, body=None, params=None, timeout=None):
             data = await native_request(method, path, body=body, params=params, timeout=timeout)
@@ -71,7 +72,10 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             if self.idle_stream:
                 response = web.StreamResponse(headers={'Content-Type': 'text/event-stream'})
                 await response.prepare(request)
-                await asyncio.sleep(.08)
+                for _ in range(8):
+                    await asyncio.sleep(.01)
+                    for event in self.idle_events:
+                        await response.write(('data: ' + json.dumps(event) + '\n\n').encode())
                 return response
             return web.Response(text=''.join('data: ' + json.dumps(e) + '\n\n' for e in self.events),
                                 content_type='text/event-stream')
@@ -230,6 +234,17 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def test_idle_sse_sends_comment_heartbeats_without_fabricating_model_events(self):
         self.gateway.heartbeat_seconds = .01
         self.idle_stream = True
+        response = await self.get('/api/event')
+        text = await response.text()
+        self.assertIn(': heartbeat\n\n', text)
+        self.assertNotIn('data:', text)
+
+    async def test_hidden_events_cannot_starve_downstream_heartbeats(self):
+        self.gateway.heartbeat_seconds = .03
+        self.idle_stream = True
+        self.store.hide('msg_hidden')
+        self.idle_events = [{'type': 'session.text.delta', 'data': {'sessionID': 'ses_old',
+            'assistantMessageID': 'msg_hidden', 'delta': 'private'}}]
         response = await self.get('/api/event')
         text = await response.text()
         self.assertIn(': heartbeat\n\n', text)

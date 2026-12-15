@@ -11,6 +11,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import time
 from urllib.parse import quote
 
 from aiohttp import web, ClientSession, ClientTimeout, WSMsgType, ClientError
@@ -456,11 +457,14 @@ class ThreadGateway:
             await stream.prepare(request)
             events = decode_sse(response.content)
             pending = asyncio.create_task(anext(events))
+            last_write = time.monotonic()
             try:
                 while True:
-                    ready, _ = await asyncio.wait({pending}, timeout=self.heartbeat_seconds)
+                    remaining = max(0, self.heartbeat_seconds - (time.monotonic() - last_write))
+                    ready, _ = await asyncio.wait({pending}, timeout=remaining)
                     if not ready:
                         await stream.write(b': heartbeat\n\n')
+                        last_write = time.monotonic()
                         continue
                     try:
                         event = pending.result()
@@ -469,6 +473,7 @@ class ThreadGateway:
                     pending = asyncio.create_task(anext(events))
                     if projected := self.event(event):
                         await stream.write(('data: ' + json.dumps(projected, ensure_ascii=False) + '\n\n').encode())
+                        last_write = time.monotonic()
             except (ConnectionError, asyncio.CancelledError):
                 pass
             finally:
