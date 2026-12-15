@@ -313,7 +313,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(api_server._event_replay['sid']), 1)
 
     async def test_completed_cli_reply_is_not_repeated_as_a_disappearing_draft(self):
-        from src.telegram_ui import PrivateDrafts
+        from src.telegram_ui import PENDING_TEXT, PrivateDrafts
         presenter = PrivateDrafts()
         api_server._bot.send_message_draft = AsyncMock()
         cwd = self.temp.name; backends.set_backend(cwd, 'codex')
@@ -333,7 +333,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
                 api_server._bot.send_message.assert_awaited_once()
                 self.assertIn(text, api_server._bot.send_message.call_args.kwargs['text'])
                 self.assertTrue(api_server._bot.send_message_draft.await_count)
-                self.assertTrue(all(call.kwargs['text'] == ''
+                self.assertTrue(all(call.kwargs['text'] == PENDING_TEXT
                                     for call in api_server._bot.send_message_draft.await_args_list))
                 self.assertNotIn(12, presenter.turns)
             finally:

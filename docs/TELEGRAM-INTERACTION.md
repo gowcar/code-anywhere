@@ -3,8 +3,9 @@
 Applies to Guardian, compatibility Runtime, and future OpenCode Server adapters.
 Passing text round trips alone is not sufficient.
 
-- Use native `sendMessageDraft` in private Threads. Empty text displays Telegram's
-  Thinking animation. Keep previews alive during long turns; enable `can_stop`.
+- Use native `sendMessageDraft` in private Threads. Until public text arrives,
+  display an explicit “⏳ 正在处理…” label: empty text renders as a small blank
+  bubble on some Telegram clients. Keep previews alive; enable `can_stop`.
 - Show public progress and tool activity, never internal model reasoning.
 - Preserve `/model` buttons, effort/permission selection, reactions, quote replies,
   albums, inbound downloads, and outbound file delivery.
