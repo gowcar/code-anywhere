@@ -1,5 +1,7 @@
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -101,6 +103,40 @@ class PrivateDraftTests(unittest.IsolatedAsyncioTestCase):
         await self.presenter.pause_placeholder(7)
         self.assertIn(7, self.presenter.turns)
         self.assertEqual(self.bot.send_message_draft.await_args.kwargs['text'], '真实回复正文')
+
+    async def test_card_move_retains_ownership_during_network_wait(self):
+        from src import bot, liveness
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def send_card(**kwargs):
+            entered.set()
+            await release.wait()
+            return SimpleNamespace(message_id=99)
+
+        card_bot = SimpleNamespace(send_message=send_card, delete_message=AsyncMock())
+        self.addCleanup(setattr, liveness, '_monitor', liveness._monitor)
+        monitor = liveness.Monitor(card_bot, 42)
+        topic = liveness.Topic(7, state='running', turn_started=1, card_id=55,
+                               card_posted=1, card_activity=0)
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(liveness, 'CARDS_FILE', Path(directory) / 'cards.json'), \
+             patch.dict(liveness._topics, {7: topic}, clear=True), \
+             patch.dict(liveness._activity, {7: 1}, clear=True), \
+             patch.object(telegram_ui, 'drafts', self.presenter), \
+             patch.object(bot, '_private_thread_mode', return_value=True):
+            moving = asyncio.create_task(monitor.update_card(topic, 20, force=True))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=2)
+                self.assertIsNone(topic.card_id)  # old card deleted; new id not returned
+                self.assertTrue(liveness.has_status_card(7))
+                bot.start_typing(self.bot, 42, 7)  # commentary arrives in this gap
+                await asyncio.sleep(0)
+                self.bot.send_message_draft.assert_not_awaited()
+            finally:
+                release.set()
+                await moving
+            self.assertEqual(topic.card_id, 99)
+            self.assertFalse(topic.card_updating)
 
     async def test_guardian_starts_the_same_liveness_monitor_as_runtime(self):
         from src import bot, config, liveness

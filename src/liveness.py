@@ -171,6 +171,7 @@ class Topic:
     card_activity: int = 0
     card_updated: float = 0.0
     card_posted: float = 0.0
+    card_updating: bool = False          # 保持卡片移位/网络等待期间的展示归属
     frame: int = 0                       # 转圈动画帧：每次刷新换一帧，停了就说明没在刷新
     out_base: int = 0                    # Codex：本轮开始时的累计输出 token
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # 定时检查与工具事件可能同时到：防止各发一张卡
@@ -292,7 +293,7 @@ def draft_id(topic_id: int, frame: int = 0) -> int:
 
 def has_status_card(topic_id: int) -> bool:
     topic = _topics.get(topic_id)
-    return bool(topic and topic.card_id and topic.state != 'idle')
+    return bool(topic and (topic.card_id or topic.card_updating) and topic.state != 'idle')
 
 
 def card_text(topic: Topic, now: float, live: bool = False) -> str:
@@ -425,8 +426,15 @@ class Monitor:
                 screen = ""
             snap = parse_screen(screen, backend) if screen else Snapshot()
             if backend == "codex":
-                if (info.get("turn_status") or {}).get("activity") == "retrying":
+                from src import turn_status
+                # A commentary/tool transition may temporarily hide Working in
+                # the TUI. Missing spinner is not a completed native turn.
+                # After Worker restart, recover status from the durable store.
+                native = info.get("turn_status") or turn_status.get(sid)
+                if native.get("activity") == "retrying":
                     snap.state = "retrying"
+                elif snap.state == "idle" and native.get("activity") in {"running", "error_pending"}:
+                    snap.state = "running"
                 pct, snap.total_out = codex_usage(info.get("transcript_path"))
                 if pct is not None and not snap.context:
                     snap.context = f"已用 {pct}%"
@@ -491,7 +499,11 @@ class Monitor:
 
     async def update_card(self, topic: Topic, now: float, force: bool = False):
         async with topic.lock:
-            await self._update_card(topic, now, force)
+            topic.card_updating = True
+            try:
+                await self._update_card(topic, now, force)
+            finally:
+                topic.card_updating = False
 
     async def bump(self, topic_id: int):
         """卡片下面出现了新消息：稍等片刻（让同一批消息发完）就把卡片挪回最底部。"""

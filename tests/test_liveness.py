@@ -156,6 +156,34 @@ class MonitorTests(unittest.TestCase):
         asyncio.run(scenario())
         self.assertEqual(len(self.bot.sent), 1)
 
+    def test_native_turn_survives_spinner_gap_and_worker_restart(self):
+        from src import api_server, backends, turn_status
+
+        async def scenario():
+            topic = liveness.Topic(7, state='running', turn_started=1000.0,
+                                   card_id=55, card_posted=1000.0)
+            liveness._topics[7] = topic
+            # A recovered watcher may have no in-memory lifecycle yet.
+            info = {'topic_id': 7, 'tmux_pane': '%7', 'cwd': '/w/demo', 'backend': 'codex'}
+            with patch.dict(api_server.terminal_sessions, {'sid': info}, clear=True), \
+                 patch.object(backends, 'get_backend', return_value='codex'), \
+                 patch.object(backends, 'command', AsyncMock(return_value='• Progress reply\n› Ask Codex to do anything')), \
+                 patch.object(liveness, 'codex_usage', return_value=(None, 0)), \
+                 patch.object(liveness, '_pending_permission_events', return_value=[]), \
+                 patch.object(turn_status, 'get', return_value={'activity': 'running'}):
+                await self.mon.tick(1020.0)
+                self.assertEqual(topic.state, 'running')
+                self.assertEqual(topic.card_id, 55)
+                self.assertEqual(self.bot.deleted, [])
+                # A real completion must still remove the card.
+                info['turn_status'] = {'activity': 'idle'}
+                await self.mon.tick(1030.0)
+                self.assertEqual(topic.state, 'idle')
+                self.assertIsNone(topic.card_id)
+                self.assertEqual(self.bot.deleted, [55])
+
+        asyncio.run(scenario())
+
     def test_race_reproduces_without_lock(self):
         async def scenario():
             topic = liveness._topics.setdefault(7, liveness.Topic(7))

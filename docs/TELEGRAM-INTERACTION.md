@@ -10,6 +10,13 @@ Passing text round trips alone is not sufficient.
 - Present one status at a time. A short pending draft is replaced by the liveness
   card once available; do not keep both pending indicators alive. Real response
   deltas remain separate content, not a second status indicator.
+- A draft previews one message; the card describes the whole active turn. A
+  completed commentary message does not mean the turn ended. Respect native
+  lifecycle state, including after Worker recovery, when the TUI spinner is absent.
+- A card retains presentation ownership while it is moved or its network response
+  is pending. A temporarily missing message ID is not permission to start another
+  waiting draft. Cancelling a local producer alone does not acknowledge that an
+  already-rendered client preview has disappeared.
 - The card has one main state plus elapsed time/usage. Add an activity line only
   for an actual tool/terminal action or an actionable warning; absence of tools
   must not be described as an idle conversation or another competing status.
