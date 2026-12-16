@@ -138,5 +138,13 @@ class SessionHubTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.hub.send(peer,self.source['session_id'],'[Reply to legacy-question] 不一致。','bad',reply_to='other-question')
 
+    async def test_old_stdio_details_marker_transfers_content_without_a_new_tool_schema(self):
+        path=self.root/'legacy-details.md';path.write_text('Legacy client attachment content')
+        result=await self.hub.send(self.source,self.target,f'[Details: {path}] 请按附件检查。','legacy-details')
+        self.assertEqual(result['status'],'accepted')
+        payload=json.loads(self.store.inputs(self.thread['id'])[0]['payload'])
+        self.assertIn('base64,',payload['files'][0]['uri'])
+        self.assertEqual(result['details_sha256'],hashlib.sha256(path.read_bytes()).hexdigest())
+
 
 if __name__=='__main__': unittest.main()

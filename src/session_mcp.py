@@ -104,7 +104,8 @@ to transfer its content snapshot across devices instead of an unreadable path.
     source = source_session(sessions, caller_processes())
     return await call('POST', '/' + quote(session_id, safe='') + '/messages',
                       {'text': text, 'request_id': request_id, 'source_session_id': source,
-                       'reply_to': reply_to, 'details_path': details_path})
+                       **({'reply_to':reply_to} if reply_to is not None else {}),
+                       **({'details_path':details_path} if details_path is not None else {})})
 
 
 @mcp.tool()
@@ -128,7 +129,7 @@ get_session_feedback with the request_id for the receipt instead of resending.
     source = source_session(sessions, caller_processes())
     return await call('POST', '/' + quote(session_id, safe='') + '/messages',
                       {'text': text, 'request_id': request_id, 'source_session_id': source, 'urgent': True,
-                       'details_path': details_path})
+                       **({'details_path':details_path} if details_path is not None else {})})
 
 BROWSER = BASE.rsplit('/agent/sessions', 1)[0] + '/browser'
 
