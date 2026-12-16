@@ -11,6 +11,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import sqlite3
 import time
 from urllib.parse import quote
 
@@ -44,7 +45,7 @@ class ThreadGateway:
         self.heartbeat_seconds = 15
 
     async def adopt(self, info):
-        if info.get('parentID') or info.get('metadata', {}).get('code_anywhere_project_wizard'):
+        if info.get('parentID') or (info.get('metadata') or {}).get('code_anywhere_project_wizard'):
             return
         directory = Path(info['location']['directory']).resolve()
         if not any(directory.is_relative_to(root) and directory != root for root in self.project_roots):
@@ -61,6 +62,16 @@ class ThreadGateway:
         if self.runtime:
             await self.runtime.compactions(thread['active_sid'], baseline=True)
             self.runtime.wake.set()
+
+    async def adopt_safely(self, info):
+        try:
+            await self.adopt(info)
+        except (OpenCodeError, OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
+            # Native creation already committed. Do not report it as failed or
+            # make the UI create another Session. Its next detail fetch retries
+            # adoption using the native Session as the durable receipt.
+            log.warning('Native session created; Thread registration deferred session=%s error=%s',
+                        info.get('id'), type(exc).__name__)
 
     def app(self):
         app = web.Application(client_max_size=32 * 1024 * 1024)
@@ -334,7 +345,9 @@ class ThreadGateway:
             if response.status < 300 and 'application/json' in response.headers.get('Content-Type', ''):
                 data = json.loads(content)
                 if request.path == '/api/session' and request.method == 'POST':
-                    await self.adopt(data['data'])
+                    await self.adopt_safely(data['data'])
+                elif (match and not match[3] and not managed and not raw and request.method == 'GET'):
+                    await self.adopt_safely(data['data'])
                 elif request.path == '/api/session' and request.method == 'GET':
                     rows = data.get('data', []) if isinstance(data, dict) else data
                     archived = request.query.get('archived') == 'true'

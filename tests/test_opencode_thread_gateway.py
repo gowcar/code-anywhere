@@ -263,3 +263,38 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(self.interrupt_targets, [self.store.by_id(self.thread['id'])['active_sid']])
         self.assertNotEqual(self.interrupt_targets, ['ses_old'])
+
+    async def test_native_web_creation_without_title_stays_successful_and_can_be_named_later(self):
+        from unittest.mock import AsyncMock
+        self.gateway.project_roots = [Path(self.temp.name)]
+        self.gateway.runtime.compactions = AsyncMock()
+        project = Path(self.temp.name) / 'native-web'
+        project.mkdir()
+        body = {'id': 'ses_untitled', 'location': {'directory': str(project)}}
+        response = await self.http.post('/api/session', json=body, headers={'Authorization': 'Basic test'})
+        self.assertEqual(response.status, 200)
+        self.assertNotIn('title', (await response.json())['data'])
+        self.assertEqual(self.store.resolve('ses_untitled')['title'], 'New session')
+        await self.http.post('/api/session', json=body, headers={'Authorization': 'Basic test'})
+        self.assertEqual(len([t for t in self.store.all() if t['canonical_sid'] == 'ses_untitled']), 1)
+        self.gateway.event({'type': 'session.renamed', 'data': {'sessionID': 'ses_untitled', 'title': 'Real title'}})
+        info = await (await self.get('/api/session/ses_untitled')).json()
+        self.assertEqual(info['data']['title'], 'Real title')
+
+    async def test_adoption_failure_does_not_turn_committed_native_creation_into_a_ui_error(self):
+        from unittest.mock import AsyncMock
+        self.gateway.project_roots = [Path(self.temp.name)]
+        self.gateway.runtime.compactions = AsyncMock()
+        project = Path(self.temp.name) / 'retry-adoption'
+        project.mkdir()
+        original = self.gateway.adopt
+        self.gateway.adopt = AsyncMock(side_effect=OSError('checkpoint filesystem unavailable'))
+        body = {'id': 'ses_recover_adoption', 'location': {'directory': str(project)}}
+        response = await self.http.post('/api/session', json=body, headers={'Authorization': 'Basic test'})
+        self.assertEqual(response.status, 200)
+        self.assertIn('ses_recover_adoption', self.native.sessions)
+        self.assertIsNone(self.store.resolve('ses_recover_adoption'))
+        self.gateway.adopt = original
+        response = await self.get('/api/session/ses_recover_adoption')
+        self.assertEqual(response.status, 200)
+        self.assertIsNotNone(self.store.resolve('ses_recover_adoption'))

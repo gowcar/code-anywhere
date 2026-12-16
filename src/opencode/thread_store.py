@@ -89,7 +89,7 @@ class ThreadStore:
             self.db.execute('''INSERT INTO logical_threads
                 (id,canonical_sid,active_sid,directory,title,brain,created,rotate_after)
                 VALUES (?,?,?,?,?,?,?,?)''',
-                (tid, info['id'], info['id'], info['location']['directory'], info['title'],
+                (tid, info['id'], info['id'], info['location']['directory'], info.get('title') or 'New session',
                  json.dumps(brain), info.get('time', {}).get('created', time.time() * 1000), rotate_after))
             self.db.execute('INSERT INTO thread_generations VALUES (?,?,0,?)', (info['id'], tid, 'active'))
         return self.by_id(tid)
