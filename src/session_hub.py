@@ -89,6 +89,21 @@ class SessionHub:
             self.db.execute('UPDATE collaboration SET result=? WHERE request_id=?',
                             (json.dumps(result, ensure_ascii=False), result['request_id']))
 
+    async def legacy_receipt(self,source,target,text,request_id,urgent,reply_to,details_path):
+        if not agent_sessions.RECEIPTS.is_file():return None
+        db=agent_sessions.receipt_db()
+        try:row=db.execute('SELECT fingerprint,result FROM receipts WHERE request_id=?',(request_id,)).fetchone()
+        finally:db.close()
+        if not row:return None
+        value=json.loads(row[1])
+        fingerprint=hashlib.sha256(json.dumps([target,text,value['sender']]+
+            ([source['session_id']] if value.get('source_session_id') else [])+(['urgent'] if urgent else [])).encode()).hexdigest()
+        if (value.get('source_session_id')!=source['session_id'] or value['session_id']!=target
+                or row[0]!=fingerprint or reply_to or details_path):
+            raise ValueError('request_id already belongs to an existing CLI receipt; use its original feedback query')
+        # Do not send again, relabel the sender or shadow a pre-upgrade receipt.
+        return (await agent_sessions.get_feedback(target,request_id))['delivery']
+
     async def native_status(self, thread):
         info = await self.client.native.session(thread['active_sid'])
         if info.get('time', {}).get('archived'):
@@ -202,6 +217,8 @@ class SessionHub:
                 if prior['fingerprint'] != fingerprint:
                     raise ValueError('request_id already used with different source, content or target')
                 return await self.refresh(prior)
+            if legacy:=await self.legacy_receipt(source,target,text,request_id,urgent,reply_to,details_path):
+                return legacy
             if reply_to:
                 parent = self.record(reply_to)
                 if not parent or parent['target'] != source['session_id'] or parent['source'] != target:

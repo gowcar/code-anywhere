@@ -14,6 +14,7 @@ from src.opencode.client import OpenCodeError
 from src.opencode.thread_client import ThreadClient
 from src.opencode.thread_store import ThreadStore
 from src.session_hub import NATIVE, NativeAuth, SessionHub
+from src import agent_sessions
 from tests.test_opencode_thread_runtime import Native, FakeBrain
 
 
@@ -31,6 +32,8 @@ class HubNative(Native):
 class SessionHubTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)
+        receipts_patch=patch.object(agent_sessions,'RECEIPTS',self.root/'legacy-receipts.sqlite3')
+        receipts_patch.start();self.addCleanup(receipts_patch.stop)
         self.native=HubNative(str(self.root/'target'),FakeBrain())
         (self.root/'target/recon').mkdir(parents=True)
         self.client=ThreadClient(self.native,ThreadStore(self.root/'threads.sqlite3'))
@@ -145,6 +148,22 @@ class SessionHubTests(unittest.IsolatedAsyncioTestCase):
         payload=json.loads(self.store.inputs(self.thread['id'])[0]['payload'])
         self.assertIn('base64,',payload['files'][0]['uri'])
         self.assertEqual(result['details_sha256'],hashlib.sha256(path.read_bytes()).hexdigest())
+
+    async def test_pre_upgrade_receipts_keep_idempotency_when_sender_display_label_changes(self):
+        target='codex:%4:999:111';request='pre-upgrade';text='请检查。'
+        old={'request_id':request,'session_id':target,'source_session_id':self.source['session_id'],
+             'sender':'old-project:codex:1','status':'received'}
+        fingerprint=hashlib.sha256(json.dumps([target,text,old['sender'],self.source['session_id']]).encode()).hexdigest()
+        with patch.object(agent_sessions,'RECEIPTS',self.root/'old-receipts.sqlite3'),\
+             patch.object(agent_sessions,'get_feedback',AsyncMock(return_value={'delivery':old})),\
+             patch.object(agent_sessions,'send_message',AsyncMock()) as send:
+            db=agent_sessions.receipt_db();db.execute('INSERT INTO receipts VALUES (?,?,?)',(request,fingerprint,json.dumps(old)));db.commit();db.close()
+            result=await self.hub.send(self.source,target,text,request)
+            self.assertEqual(result,old)
+            self.assertIsNone(self.hub.record(request))
+            send.assert_not_awaited()
+            with self.assertRaises(ValueError):await self.hub.send(self.source,self.target,text,request)
+            self.assertIsNone(self.hub.record(request))
 
 
 if __name__=='__main__': unittest.main()
