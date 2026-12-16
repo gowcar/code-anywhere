@@ -90,6 +90,17 @@ class Provisioner:
         return self.registry.put(node)
 
     async def health(self, node):
+        if not node.get('registered') and node.get('legacy_config'):
+            # Old Agents predate node.health but already support signed
+            # project-bound node.info. Check them without installing anything.
+            connection = NodeConnection(node['legacy_config'])
+            try:
+                ready = await connection.call('node.info')
+                if ready.get('node_id') != node['id']:
+                    raise NodeProvisionError('identity')
+                return {'hostname': node['name'], 'system': ready['os'], 'ready': ready}
+            finally:
+                await connection.close()
         return await self.runner(node['ssh_host'], {'action': 'health', 'node_id': node['id'],
             'identity': node.get('identity'), 'workspace_root': node.get('workspace_root') or '~/workspace'})
 

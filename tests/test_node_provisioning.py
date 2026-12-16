@@ -235,3 +235,19 @@ class OfflineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result['remote_directory'],'/Users/a/workspace/new-name')
             with self.assertRaises(NodeProvisionError):
                 await provision.create_project('work-mac','third-name',operation)
+
+    async def test_legacy_node_health_uses_existing_signed_grant_without_installation(self):
+        with tempfile.TemporaryDirectory() as root:
+            provision = Provisioner(NodeRegistry(Path(root)/'nodes.json'),runner=AsyncMock())
+            class ExistingConnection:
+                def __init__(self,path): self.path=path
+                async def call(self,method):
+                    if method!='node.info':raise AssertionError(method)
+                    return {'node_id':'work-mac','os':'Darwin'}
+                async def close(self): pass
+            node={'id':'work-mac','name':'工作 Mac','registered':False,'legacy_config':'/private/project.json'}
+            with patch('src.node_agent.provision.NodeConnection',ExistingConnection):
+                result=await provision.health(node)
+            self.assertEqual(result['system'],'Darwin')
+            self.assertEqual(result['ready']['node_id'],'work-mac')
+            provision.runner.assert_not_awaited()
