@@ -479,6 +479,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
              patch.object(bot.config, 'CHAT_ID', 34), \
              patch.object(bot.projects, 'get_path', return_value=cwd), \
              patch.object(bot, '_find_pane_for_project', AsyncMock(return_value='%33')), \
+             patch.object(bot, '_capture_pane', AsyncMock(return_value='› Ask Codex to do anything')), \
              patch.object(backends, 'codex_transcript', AsyncMock(return_value=None)), \
              patch.object(backends, 'codex_transcript_offsets', side_effect=snapshot), \
              patch.object(bot, '_inject_tmux', side_effect=inject), \

@@ -34,6 +34,7 @@ from src import state
 from src import projects
 from src import recon
 from src import backends
+from src.codex_ui import new_location_prompt as _codex_new_location_prompt, current_location_selected
 
 log = logging.getLogger("code-anywhere.bot")
 
@@ -402,11 +403,6 @@ async def clear_session(cwd: str) -> tuple[bool, str]:
     return True, command
 
 
-def _codex_new_location_prompt(screen: str) -> bool:
-    tail = "\n".join(screen.splitlines()[-20:])
-    return "Where should the new conversation run?" in tail and "Current checkout" in tail
-
-
 async def _finish_codex_new(pane: str, wait: float = 12.0) -> bool:
     """Finish Codex's post-/new location picker and wait for the fresh input box."""
     from src.abort import codex_input
@@ -416,7 +412,11 @@ async def _finish_codex_new(pane: str, wait: float = 12.0) -> bool:
         screen = await _capture_pane(pane)
         if _codex_new_location_prompt(screen):
             if not accepted_location:
-                # Codex defaults to Current checkout; automatic rotation must not create an unrequested worktree.
+                if not current_location_selected(screen):
+                    # A user may have moved the selection. Verify it before Enter.
+                    await backends.command("tmux", "send-keys", "-t", pane, "Up")
+                    await asyncio.sleep(0.5)
+                    continue
                 await backends.command("tmux", "send-keys", "-t", pane, "Enter")
                 accepted_location = True
             await asyncio.sleep(0.5)
@@ -426,6 +426,19 @@ async def _finish_codex_new(pane: str, wait: float = 12.0) -> bool:
             return True
         await asyncio.sleep(0.5)
     return False
+
+
+async def _codex_input_ready(pane: str) -> bool:
+    """A live process or an old open rollout does not prove the composer is ready."""
+    from src.agent_sessions import screen_state
+    from src.abort import codex_input
+    screen = await _capture_pane(pane)
+    if _codex_new_location_prompt(screen):
+        if not await _finish_codex_new(pane):
+            return False
+        screen = await _capture_pane(pane)
+    status, _ = screen_state(screen)
+    return status in {"waiting_input", "running"} and not codex_input(screen)
 
 
 async def cmd_clear(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1820,6 +1833,9 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
     codex_start_offsets = None
     if backends.get_backend(cwd) == "codex":
         from src.api_server import register_pane_watcher
+        if not await _codex_input_ready(target_pane):
+            await message.reply_text("⚠️ 终端尚未就绪，或输入框已有未提交文字，本条没有发出。请用 /screen 检查终端后再发送。")
+            return
         codex_first_turn = not await backends.codex_transcript(target_pane, cwd)
         if codex_first_turn:
             # No open rollout may mean a RESUMING CLI, not a new conversation.
