@@ -921,10 +921,14 @@ async def request_help(source_session_id: str, reason: str) -> dict:
     existing = next((k for k, h in _help.items() if h["slot"] == slot and h["status"] == "waiting" and h["kind"] == "help"), None)
     if existing:
         return {"status": "waiting", "help_id": existing, "detail": "已经在等用户操作这个浏览器"}
-    from src import projects
+    from src import projects, config
     from src.api_server import _bot
     lease = _leases[slot]
     topic = projects.get_topic(lease.get("cwd") or "")
+    if (not topic and config.GUARDIAN_THREAD_ID and lease.get('cwd')
+            and Path(lease['cwd']).resolve() == config.GUARDIAN_WORKSPACE.resolve()):
+        # Guardian is deliberately absent from Runtime's project bindings.
+        topic = config.GUARDIAN_THREAD_ID
     if not _bot or not topic:
         return {"status": "unavailable", "detail": "这个项目没有绑定 TG Thread，无法通知用户"}
     try:
@@ -1026,6 +1030,26 @@ def help_status(help_id: str) -> dict:
             "finished": item.get("finished")}
 
 
+async def complete_from_callback(help_id: str, status: str) -> bool:
+    if status not in {'done', 'closed'}:
+        return False
+    if help_id in _help:
+        await finish_help(help_id, status)
+        return True
+    from src import config
+    if config.WORKER_ROLE != 'guardian':
+        return False
+    # The Guardian Topic receives its callbacks in the Guardian Worker, while
+    # browser MCP and its lease are served by Runtime. Finish at that owner.
+    url = f'http://127.0.0.1:{config.RUNTIME_BOT_PORT}/browser/help/{help_id}/complete'
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10), trust_env=False) as client:
+            async with client.post(url, json={'status': status}) as response:
+                return response.status == 200
+    except (aiohttp.ClientError, TimeoutError):
+        return False
+
+
 def status() -> dict:
     return {"slots": SLOTS, "help_available": help_available(),
             "mode": view_mode(),
@@ -1046,6 +1070,17 @@ async def handle_help_cancel(request: web.Request) -> web.Response:
     return web.json_response(help_status(request.match_info["id"]))
 
 
+async def handle_help_complete(request: web.Request) -> web.Response:
+    help_id = request.match_info['id']
+    if help_id not in _help:
+        raise web.HTTPNotFound()
+    data = await request.json()
+    if data.get('status') not in {'done', 'closed'}:
+        raise web.HTTPBadRequest()
+    await finish_help(help_id, data['status'])
+    return web.json_response(help_status(help_id))
+
+
 async def handle_help_status(request: web.Request) -> web.Response:
     return web.json_response(help_status(request.match_info["id"]))
 
@@ -1063,4 +1098,5 @@ def add_routes(app: web.Application) -> None:
     app.router.add_post("/browser/help", handle_help)
     app.router.add_get("/browser/help/{id}", handle_help_status)
     app.router.add_post("/browser/help/{id}/cancel", handle_help_cancel)
+    app.router.add_post("/browser/help/{id}/complete", handle_help_complete)
     app.router.add_get("/browser/status", handle_status)

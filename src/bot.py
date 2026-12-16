@@ -787,8 +787,9 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data.startswith("bh:"):  # 共享浏览器：接管的“我弄好了” / /vnc 的“关闭”
         from src import browser_pool
         _, action, help_id = data.split(":", 2)
-        await query.answer("好的，通知会话继续" if action == "done" else "已关闭")
-        await browser_pool.finish_help(help_id, "done" if action == "done" else "closed")
+        completed = await browser_pool.complete_from_callback(help_id, 'done' if action == 'done' else 'closed')
+        await query.answer(("好的，通知会话继续" if action == "done" else "已关闭") if completed
+                           else '这个接管已结束或暂不可用')
         return
 
     if data.startswith("lv:"):  # 状态告警按钮：看终端 / 中断

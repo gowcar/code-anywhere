@@ -29,6 +29,7 @@ CHAT_ID: int | None = int(os.getenv("CHAT_ID", "0")) or None
 
 # Hook HTTP
 BOT_PORT = int(os.getenv("BOT_PORT", "5000"))
+RUNTIME_BOT_PORT = BOT_PORT
 WORKER_ROLE = os.getenv("CODE_ANYWHERE_ROLE", "runtime")
 GUARDIAN_PORT = int(os.getenv("GUARDIAN_PORT", str(BOT_PORT + 1)))
 if WORKER_ROLE == "guardian":

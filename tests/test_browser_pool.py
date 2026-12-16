@@ -46,6 +46,51 @@ class BrowserPoolTests(unittest.IsolatedAsyncioTestCase):
             result = await pool.request_help("claude:%9:5:5", "请登录")
         self.assertEqual(result["status"], "not_leased")
 
+    async def test_guardian_lease_resolves_its_topic_without_runtime_project_binding(self):
+        from pathlib import Path
+        from src import config
+        pool._leases[1] = {'client': '5-5', 'session_id': 'codex:%25:5:5',
+                           'cwd': '/workspace/guardian', 'conns': 1}
+        with patch.object(pool, 'help_available', return_value=True), \
+                patch('src.projects.get_topic', return_value=None), \
+                patch('src.api_server._bot', AsyncMock()), \
+                patch.object(config, 'GUARDIAN_WORKSPACE', Path('/workspace/guardian')), \
+                patch.object(config, 'GUARDIAN_THREAD_ID', 28182), \
+                patch.object(pool, '_start_item', AsyncMock(return_value=('help123', {}))) as start:
+            result = await pool.request_help('codex:%25:5:5', '请登录')
+        self.assertEqual(result['status'], 'waiting')
+        self.assertEqual(start.await_args.args[:3], ('help', 1, 28182))
+
+    async def test_guardian_browser_callback_finishes_at_runtime_owner(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestServer
+        from src import config
+        received = []
+
+        async def finish(request):
+            received.append((request.match_info['id'], await request.json()))
+            return web.json_response({'status': 'done'})
+
+        app = web.Application()
+        app.router.add_post('/browser/help/{id}/complete', finish)
+        async with TestServer(app) as server:
+            with patch.object(config, 'WORKER_ROLE', 'guardian'), \
+                    patch.object(config, 'RUNTIME_BOT_PORT', server.port):
+                self.assertTrue(await pool.complete_from_callback('help123', 'done'))
+        self.assertEqual(received, [('help123', {'status': 'done'})])
+
+    async def test_unbound_project_does_not_inherit_guardian_topic(self):
+        from pathlib import Path
+        from src import config
+        pool._leases[1] = {'client': '5-5', 'cwd': '/workspace/other', 'conns': 1}
+        with patch.object(pool, 'help_available', return_value=True), \
+                patch('src.projects.get_topic', return_value=None), \
+                patch('src.api_server._bot', AsyncMock()), \
+                patch.object(config, 'GUARDIAN_WORKSPACE', Path('/workspace/guardian')), \
+                patch.object(config, 'GUARDIAN_THREAD_ID', 28182):
+            result = await pool.request_help('codex:%25:5:5', '请登录')
+        self.assertEqual(result['status'], 'unavailable')
+
     async def test_new_tab_refused_at_limit(self):
         create = ('{"id": 7, "sessionId": "popup-1", "method": "Target.createTarget", '
                   '"params": {"url": "about:blank"}}')
