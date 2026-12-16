@@ -19,6 +19,7 @@ class Client:
         self.sessions = {}
         self.calls = []
         self.probe_fails = False
+        self.created_titles = []
 
     async def __aenter__(self):
         return self
@@ -26,7 +27,8 @@ class Client:
     async def __aexit__(self, *args):
         pass
 
-    async def create_session(self, sid, directory, title, **kwargs):
+    async def create_session(self, sid, directory, title=None, **kwargs):
+        self.created_titles.append(title)
         self.sessions.setdefault(sid, {'id': sid, 'location': {'directory': directory}})
 
     async def session(self, sid):
@@ -85,6 +87,7 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.bot.create_forum_topic.assert_awaited_once()
         self.bot.send_message.assert_awaited_once()
         self.assertEqual(len(self.client.sessions), 1)
+        self.assertTrue(all(t is None for t in self.client.created_titles))
         self.assertEqual(self.bindings()[0]['topic_id'], 90)
         self.assertEqual(job['data']['web_url'], conversation_url('https://example.test', job['data']['session_id']))
 

@@ -42,8 +42,13 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         async def error(request):
             return web.json_response({"message": "secret-api-key", "_tag": "BadKey"}, status=401)
 
+        async def create(request):
+            self.created = await request.json()
+            return web.json_response({'data': self.created})
+
         app = web.Application()
         app.router.add_post("/api/session/ses_test/prompt", prompt)
+        app.router.add_post('/api/session', create)
         app.router.add_get("/api/session/ses_test/message", messages)
         app.router.add_get("/api/event", events)
         app.router.add_get("/api/info", error)
@@ -73,6 +78,12 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_history_follows_pagination(self):
         messages = [m async for m in self.client.messages("ses_test")]
         self.assertEqual([m["id"] for m in messages], ["first", "second"])
+
+    async def test_untitled_creation_preserves_native_automatic_naming_and_explicit_titles(self):
+        await self.client.create_session('ses_new', '/project')
+        self.assertNotIn('title', self.created)
+        await self.client.create_session('ses_named', '/project', 'User title')
+        self.assertEqual(self.created['title'], 'User title')
 
     async def test_errors_do_not_disclose_provider_response(self):
         with self.assertRaises(OpenCodeError) as caught:

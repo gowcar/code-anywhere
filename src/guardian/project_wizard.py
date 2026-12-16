@@ -427,7 +427,9 @@ This server directory contains connection instructions only.
         async with client:
             data = job['data']
             if job['state'] == 'folder':
-                await client.create_session(data['session_id'], data['directory'], data['name'],
+                # Let the engine name the conversation from its first user message.
+                # The project and Telegram Topic retain the chosen project name.
+                await client.create_session(data['session_id'], data['directory'],
                     metadata={'code_anywhere_project_wizard': job['id'], **({'code_anywhere_node': {
                         'node': data['node_id'], 'project': data['project_id'], 'source_directory': data['remote_directory']}}
                         if data.get('node_id') else {})}, **({'permissions': data['permissions']} if data.get('node_id') else {}))
