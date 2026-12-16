@@ -1,0 +1,318 @@
+diff --git a/packages/app/src/providers/models/models.tsx b/packages/app/src/providers/models/models.tsx
+index b1557c2..bbefa7e 100644
+--- a/packages/app/src/providers/models/models.tsx
++++ b/packages/app/src/providers/models/models.tsx
+@@ -229,6 +229,9 @@ const createModelsController = (directory: Accessor<string | undefined>) => {
+ 
+     if (state === "show") return true
+ 
++    // A subscription's available catalog remains selectable across model generations.
++    if (model.providerID === "openai") return true
++
+     if (latestSet().has(key) || freeSet().has(key)) return true
+ 
+     // Models without a parseable release date stay visible.
+diff --git a/packages/app/src/providers/models/picker-sections.test.ts b/packages/app/src/providers/models/picker-sections.test.ts
+index 3d9d111..853ec8b 100644
+--- a/packages/app/src/providers/models/picker-sections.test.ts
++++ b/packages/app/src/providers/models/picker-sections.test.ts
+@@ -57,13 +57,14 @@ test("lists every provider as its own section in the catalog's order, and the fr
+   expect(list[4]).toEqual({ key: "free", list: "free", items: [pickle] })
+ })
+ 
+-test("a favorite free model leaves the Free group, which stays last while searching", () => {
++test("a favorite model stays available in its catalog group, including while searching", () => {
+   expect(sections({ favorites: [pickle] }).map((section) => section.key)).toEqual([
+     "favorite",
+     "opencode-go",
+     "opencode",
+     "anthropic",
+     "console-google",
++    "free",
+   ])
+   expect(sections({ favorites: [pickle], searching: true }).map((section) => section.key)).toEqual([
+     "opencode-go",
+@@ -101,6 +102,8 @@ test("omits hidden models from Favorites and Recent when they are absent from vi
+   expect(partial.map((section) => [section.key, section.items.map((item) => item.id)])).toEqual([
+     ["favorite", ["sonnet"]],
+     ["recent", ["kimi"]],
++    ["opencode-go", ["kimi"]],
++    ["anthropic", ["sonnet"]],
+   ])
+ 
+   const allHidden = sections({
+@@ -117,10 +120,10 @@ test("the account header goes on OpenCode's or Go's first section, whichever is
+   expect(accountSection(sections({ groups: groups.filter((group) => group.category !== "opencode-go") }))).toBe(
+     "opencode",
+   )
+-  // All of OpenCode's paid models moved to Favorites and Go is not listed: no provider section can carry it.
++  // Favoriting a model does not remove its provider or the account header.
+   expect(
+     accountSection(sections({ groups: groups.filter((group) => group.category !== "opencode-go"), favorites: [opus] })),
+-  ).toBeUndefined()
++  ).toBe("opencode")
+   expect(accountSection(sections({ groups: [{ category: "opencode-go", items: [kimi] }], searching: true }))).toBe(
+     "opencode-go",
+   )
+diff --git a/packages/app/src/providers/models/picker-sections.ts b/packages/app/src/providers/models/picker-sections.ts
+index 2e2a150..a204681 100644
+--- a/packages/app/src/providers/models/picker-sections.ts
++++ b/packages/app/src/providers/models/picker-sections.ts
+@@ -41,7 +41,7 @@ const modelKey = (model: Model) => `${model.provider.id}:${model.id}`
+ 
+ /**
+  * The model picker's sections in display order. Favorites and Recent lead until a search narrows the list, and their
+- * models leave their provider. Every provider lists as its own section, and free models leave their provider for a
++ * models remain in their provider. Every provider lists as its own section, and free models leave their provider for a
+  * group of their own, always last.
+  */
+ export function pickerSections<M extends Model>(input: {
+@@ -60,11 +60,7 @@ export function pickerSections<M extends Model>(input: {
+     ? input.recent.filter((item) => available.has(modelKey(item)) && !favored.has(modelKey(item)))
+     : []
+ 
+-  const listed = new Set([...favored, ...recent.map(modelKey)])
+-
+-  const split = splitFreeModels(
+-    input.groups.map((group) => ({ ...group, items: group.items.filter((item) => !listed.has(modelKey(item))) })),
+-  )
++  const split = splitFreeModels(input.groups)
+ 
+   return [
+     ...(favorites.length > 0 ? [{ key: "favorite", list: "favorite" as const, items: favorites }] : []),
+diff --git a/packages/app/src/providers/models/select-dialog.tsx b/packages/app/src/providers/models/select-dialog.tsx
+index 04bba44..73234dc 100644
+--- a/packages/app/src/providers/models/select-dialog.tsx
++++ b/packages/app/src/providers/models/select-dialog.tsx
+@@ -636,11 +636,12 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+ 
+     return sections().flatMap((section) =>
+       section.items.map((item): ModelRow => {
+-        const row = kept.get(modelKey(item))
++        const id = `${section.key}/${modelKey(item)}`
++        const row = kept.get(id)
+ 
+         return row?.item === item && row.section === section.key && row.list === section.list
+           ? row
+-          : { id: modelKey(item), item, section: section.key, list: section.list }
++          : { id, item, section: section.key, list: section.list }
+       }),
+     )
+   }, [])
+@@ -667,14 +668,20 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+     dispatch({ type: "keyboard", id: list?.active()?.id, repeat: false })
+   }
+ 
+-  // The row moves between Favorites and its group under the same key. From the keys, the highlight and its flyout
+-  // follow it; from a click, the flyout would be left beside nothing.
++  // A shortcut and its provider row are separate list entries for the same model.
+   const toggleFavorite = (item: ModelItem, input: "keyboard" | "pointer") => {
+     controller.toggleFavorite(item)
+ 
+     if (input === "pointer") return dispatch({ type: "dismissed" })
+-    list?.setActive(modelKey(item))
+-    dispatch({ type: "keyboard", id: modelKey(item), repeat: false })
++
++    const id =
++      rows().find((row) => row.item === item && row.id === list?.active()?.id)?.id ??
++      rows().find((row) => modelKey(row.item) === modelKey(item))?.id
++
++    if (!id) return
++
++    list?.setActive(id)
++    dispatch({ type: "keyboard", id, repeat: false })
+   }
+ 
+   const activateMenu = (item: ModelItem, index: number, input: "keyboard" | "pointer") => {
+@@ -1083,7 +1090,7 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
+ 
+   const Row = (row: { model: ModelRow; attrs: SearchListRow }) => {
+     const item = () => row.model.item
+-    const selected = () => isSelected(row.model.id)
++    const selected = () => isSelected(modelKey(item()))
+     const active = () => row.attrs["data-active"] !== undefined
+     const budget = createMemo(() => usage(item()))
+ 
+diff --git a/packages/app/src/runtime/server/managed-projects.test.ts b/packages/app/src/runtime/server/managed-projects.test.ts
+new file mode 100644
+index 0000000..7d17e21
+--- /dev/null
++++ b/packages/app/src/runtime/server/managed-projects.test.ts
+@@ -0,0 +1,56 @@
++import { expect, test } from "bun:test"
++import type { SessionInfo } from "@opencode/client/promise"
++import { loadManagedProjectSessions, managedProjectPaths } from "./managed-projects"
++import { pathKey } from "@/workspaces/path-key"
++
++const project = { id: "new-project", worktree: "/workspace/new-project" }
++
++const session: SessionInfo = {
++  id: "ses_created",
++  projectID: project.id,
++  cost: 0,
++  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
++  time: { created: 1, updated: 1 },
++  location: { directory: project.worktree },
++  metadata: { code_anywhere_project_wizard: "operation" },
++}
++
++test("an externally created managed project joins a fresh client's projects and survives session rotation", () => {
++  expect([...managedProjectPaths([project], [session], [])]).toEqual([pathKey(project.worktree)])
++  expect([
++    ...managedProjectPaths(
++      [project],
++      [
++        { ...session, time: { ...session.time, archived: 2 } },
++        { ...session, id: "ses_successor", metadata: { code_anywhere_thread: "thread" } },
++      ],
++      [],
++    ),
++  ]).toEqual([pathKey(project.worktree)])
++})
++
++test("closed projects, archived sessions, child jobs and unrelated test folders are not auto-opened", () => {
++  expect([...managedProjectPaths([project], [session], [project.id])]).toEqual([])
++
++  for (const item of [
++    { ...session, metadata: {} },
++    { ...session, time: { ...session.time, archived: 2 } },
++    { ...session, parentID: "ses_parent" },
++  ])
++    expect([...managedProjectPaths([project], [item], [])]).toEqual([])
++})
++
++test("managed project discovery includes older pages instead of only the newest sessions", async () => {
++  const cursors: (string | undefined)[] = []
++
++  const result = await loadManagedProjectSessions(async (input) => {
++    cursors.push(input?.cursor)
++
++    return input?.cursor
++      ? { data: [session], cursor: {} }
++      : { data: [{ ...session, metadata: {} }], cursor: { next: "older" } }
++  })
++
++  expect(cursors).toEqual([undefined, "older"])
++  expect(result).toEqual([session])
++})
+diff --git a/packages/app/src/runtime/server/managed-projects.ts b/packages/app/src/runtime/server/managed-projects.ts
+new file mode 100644
+index 0000000..1508406
+--- /dev/null
++++ b/packages/app/src/runtime/server/managed-projects.ts
+@@ -0,0 +1,41 @@
++import type { SessionInfo, SessionListInput, SessionsResponse } from "@opencode/client/promise"
++import { projectForSession } from "@/shell/layout/helpers"
++import { pathKey } from "@/workspaces/path-key"
++
++export async function loadManagedProjectSessions(
++  list: (input: SessionListInput, options: { signal?: AbortSignal }) => Promise<SessionsResponse>,
++  signal?: AbortSignal,
++): Promise<SessionInfo[]> {
++  const sessions: SessionInfo[] = []
++
++  for (let cursor: string | undefined; ; ) {
++    const page = await list({ limit: 100, order: "desc", parentID: null, cursor }, { signal })
++    sessions.push(...page.data.filter(isManagedProjectSession))
++
++    if (!page.cursor.next) return sessions
++    cursor = page.cursor.next
++  }
++}
++
++const isManagedProjectSession = (session: SessionInfo) =>
++  !session.parentID &&
++  !session.time.archived &&
++  !!(session.metadata?.code_anywhere_project_wizard || session.metadata?.code_anywhere_thread)
++
++/** Platform-created projects join this client's list without re-opening their folder by hand. */
++export function managedProjectPaths<T extends { id: string; worktree: string; sandboxes?: string[] }>(
++  projects: T[],
++  sessions: readonly SessionInfo[],
++  closed: readonly string[],
++) {
++  const hidden = new Set(closed)
++
++  return new Set(
++    sessions.flatMap((session) => {
++      if (!isManagedProjectSession(session)) return []
++      const project = projectForSession(session, projects)
++
++      return project && !hidden.has(project.id) ? [pathKey(project.worktree)] : []
++    }),
++  )
++}
+diff --git a/packages/app/src/runtime/server/runtime.tsx b/packages/app/src/runtime/server/runtime.tsx
+index 589303e..99093c2 100644
+--- a/packages/app/src/runtime/server/runtime.tsx
++++ b/packages/app/src/runtime/server/runtime.tsx
+@@ -47,6 +47,9 @@ import type { SessionInfo } from "@opencode/client/promise"
+ import { projectForSession } from "@/shell/layout/helpers"
+ import { isProjectDirectory } from "@/workspaces/paths"
+ import type { Project } from "@/runtime/server/types"
++import { useQuery } from "@tanstack/solid-query"
++import { mergeRootSessionIndex } from "./session-index"
++import { loadManagedProjectSessions, managedProjectPaths } from "./managed-projects"
+ 
+ export const { use: useGlobal, provider: GlobalProvider } = createSimpleContext({
+   name: "Global",
+@@ -300,12 +303,27 @@ function createServerController(
+     })
+   })
+ 
+-  // The projects this client has used, in server order. Using any ID of a path shows that path's current project.
++  const managedSessions = useQuery(() => ({
++    queryKey: [scope, "code-anywhere-project-sessions"],
++    queryFn: ({ signal }) =>
++      loadManagedProjectSessions((input, options) => sdk.api.session.list(input, options), signal),
++    enabled: sdk.connection.status() === "connected",
++    staleTime: 15_000,
++    refetchInterval: 15_000,
++  }))
++
++  // Used folders and platform-created projects, without re-opening explicitly closed projects.
+   const used = createMemo(() => {
+     const ids = new Set(projects.used())
+     const paths = new Set(list().flatMap((project) => (ids.has(project.id) ? [pathKey(project.worktree)] : [])))
+ 
+-    return unique().filter((project) => paths.has(pathKey(project.worktree)))
++    const managed = managedProjectPaths(
++      list(),
++      mergeRootSessionIndex(managedSessions.data ?? [], data.session.list()),
++      projects.closed(),
++    )
++
++    return unique().filter((project) => paths.has(pathKey(project.worktree)) || managed.has(pathKey(project.worktree)))
+   })
+ 
+   const forDirectory = (directory: string): Project | undefined => {
+diff --git a/packages/app/test-browser/model-picker-visibility.test.ts b/packages/app/test-browser/model-picker-visibility.test.ts
+index f963b3a..49ce19b 100644
+--- a/packages/app/test-browser/model-picker-visibility.test.ts
++++ b/packages/app/test-browser/model-picker-visibility.test.ts
+@@ -231,7 +231,7 @@ describe("DialogSelectModel visibility filtering", () => {
+ 
+     const dialogContent = () => document.querySelector('[data-slot="dialog-container"]')?.textContent ?? ""
+ 
+-    expect(keys()).toEqual(["anthropic:beta"])
++    expect(keys()).toEqual(["favorite/anthropic:beta", "anthropic/anthropic:beta"])
+     expect(dialogContent()).not.toContain("Alpha")
+     expect(dialogContent()).not.toContain("Gamma")
+ 
+@@ -251,7 +251,15 @@ describe("DialogSelectModel visibility filtering", () => {
+ 
+     // Re-enabling hidden models restores them to Favorites and Recent.
+     setHidden(new Set())
+-    expect(keys()).toEqual(["openai:gamma", "anthropic:beta", "anthropic:alpha"])
++    expect(keys()).toEqual([
++      "favorite/openai:gamma",
++      "favorite/anthropic:beta",
++      "recent/anthropic:alpha",
++      "openai/openai:gamma",
++      "anthropic/anthropic:alpha",
++      "anthropic/anthropic:beta",
++    ])
++    expect(document.querySelectorAll('[data-slot="search-list-row"][aria-current="true"]').length).toBe(2)
+   })
+ })
+ 
