@@ -54,6 +54,13 @@ class NodeDaemon:
         self.server = None
 
     async def request(self, message):
+        if (set(message) == {'id', 'method', 'params'} and message.get('method') == 'node.health'
+                and message.get('params') == {} and isinstance(message.get('id'), str)
+                and len(message['id']) == 32):
+            # Public identity only over an owner-only Unix socket. Provisioning
+            # can verify a new service before any project grants exist.
+            return {'node_id': load_config(self.config_path)['node_id'], 'os': platform.system(),
+                    'shell_sandbox': platform.system() == 'Darwin' and Path('/usr/bin/sandbox-exec').is_file()}
         value = verify(message, load_config(self.config_path))
         try:
             self.db.execute("INSERT INTO nonce VALUES(?,?)", (message["id"], time.time()))

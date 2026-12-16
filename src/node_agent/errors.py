@@ -1,0 +1,29 @@
+"""Safe, user-readable errors without transport credentials or payloads."""
+
+
+class NodeUnavailable(RuntimeError):
+    def __init__(self, node, *, uncertain=False):
+        self.node, self.uncertain = node, uncertain
+        if uncertain:
+            message = (f'远程节点「{node}」连接中断：请求已发出，执行结果待确认。'
+                       '请勿自动重发写入或命令；已有任务应按 job_id 查询结果。当前 Thread 仍可聊天。')
+        else:
+            message = (f'远程节点「{node}」不在线或连接不可达，无法读取、写入远程文件或执行远程命令。'
+                       '当前 Thread 仍可聊天；请勿改用服务器目录或声称已完成远程操作。')
+        super().__init__(message)
+
+
+class NodeProvisionError(RuntimeError):
+    def __init__(self, code):
+        self.code = code
+        messages = {
+            'identity': '远程设备身份与注册记录不一致，已停止操作。',
+            'exists': '远程同名目录已经存在，未覆盖已有内容。',
+            'scope': '远程工作区与确认的授权范围不一致，已停止操作。',
+            'busy': '节点仍有运行中的任务，已保留任务；请稍后重试注册。',
+            'platform': '该节点系统暂不支持安装；当前支持 macOS 和有用户 systemd 的 Linux。',
+            'service': '节点服务尚未就绪，已有安装保留，可重试检查。',
+            'permissions': '远程节点权限不足，无法完成已确认的操作。',
+            'invalid': '节点配置或请求无效，未完成操作。',
+        }
+        super().__init__(messages.get(code, '远程节点配置尚未完成，可检查连接后重试。'))

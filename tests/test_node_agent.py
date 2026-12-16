@@ -43,6 +43,18 @@ class NodeTests(unittest.IsolatedAsyncioTestCase):
     async def call(self, method, params=None, project="p"):
         return await self.node.request(signed(project, method, params or {}, self.secret))
 
+    async def test_registration_health_exposes_only_identity_without_project_authority(self):
+        self.doc['projects'] = {}
+        self.save()
+        result = await self.node.request({'id': 'a' * 32, 'method': 'node.health', 'params': {}})
+        self.assertEqual(result['node_id'], 'test-mac')
+        self.assertNotIn('projects', result)
+        self.assertNotIn('secret', json.dumps(result))
+        with self.assertRaises(PermissionError):
+            await self.node.request({'id': 'a' * 32, 'method': 'fs.read', 'params': {'path': str(self.project)}})
+        with self.assertRaises(PermissionError):
+            await self.node.request({'id': 'a' * 32, 'method': 'node.health', 'params': {'read': '/private'}})
+
     async def test_signatures_expiry_and_replay(self):
         message = signed("p", "node.info", {}, self.secret)
         bad = {**message, "params": {"changed": True}}

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import suppress
 
 from src.stdio_mcp import StdioMCP
 from .policy import MAX_FRAME, grant, load_config, require, scoped_path, signed
+from .errors import NodeUnavailable
 
 
 class NodeConnection:
@@ -17,7 +19,8 @@ class NodeConnection:
     async def close(self):
         if self.process:
             if self.process.returncode is None:
-                self.process.kill()
+                with suppress(ProcessLookupError):
+                    self.process.kill()
             await self.process.wait()
             self.process = None
 
@@ -37,6 +40,7 @@ class NodeConnection:
         if len(raw) > MAX_FRAME:
             raise ValueError("Node request is too large")
         async with self.lock:
+            sent = False
             try:
                 if not self.process or self.process.returncode is not None:
                     await self.close()
@@ -44,6 +48,7 @@ class NodeConnection:
                         *config["ssh_command"], stdin=asyncio.subprocess.PIPE,
                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=MAX_FRAME)
                 self.process.stdin.write(raw)
+                sent = True
                 await self.process.stdin.drain()
                 line = await asyncio.wait_for(self.process.stdout.readline(), timeout=20)
                 if not line:
@@ -57,7 +62,8 @@ class NodeConnection:
             except (OSError, ValueError, ConnectionError, asyncio.TimeoutError):
                 await self.close()
                 # Never retry automatically: a write or command may already have reached the node.
-                raise RuntimeError("Node unavailable; request outcome may be unknown. Query an existing job before retrying.") from None
+                raise NodeUnavailable(config.get('node_id', 'unknown'), uncertain=sent and method in
+                    {'fs.write', 'shell.start', 'job.cancel', 'usb.inspect'}) from None
 
 
 def build_mcp(connection):
