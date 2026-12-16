@@ -91,6 +91,16 @@ class WizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bindings()[0]['topic_id'], 90)
         self.assertEqual(job['data']['web_url'], conversation_url('https://example.test', job['data']['session_id']))
 
+    async def test_name_form_leaves_quick_stop_to_the_runtime_handler(self):
+        job = self.wizard.state.save(self.job, 'name')
+        message = SimpleNamespace(chat_id=7,message_thread_id=80,reply_text=AsyncMock())
+        update = SimpleNamespace(effective_message=message,effective_user=SimpleNamespace(id=7))
+        for value in ['⏹ 中断','📸 看终端']:
+            message.text = value
+            await self.wizard.name(update,SimpleNamespace())
+        self.assertEqual(self.wizard.state.get(job['id'])['state'],'name')
+        message.reply_text.assert_not_awaited()
+
     async def test_existing_directory_is_never_adopted_or_overwritten(self):
         project = self.root / 'workspace' / self.job['data']['name']
         project.mkdir(parents=True)

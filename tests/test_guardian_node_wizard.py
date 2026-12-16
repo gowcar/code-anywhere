@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 from telegram.ext import ApplicationHandlerStop
 
-from src.guardian.node_wizard import NodeWizard
+from src.guardian.node_wizard import NodeWizard, node_key
 from src.guardian.project_wizard import ProjectWizard, WizardState
 from src.node_agent.errors import NodeUnavailable
 from src.node_agent.registry import NodeRegistry, private_json
@@ -29,6 +29,7 @@ class NodeWizardTests(unittest.IsolatedAsyncioTestCase):
             self.registry.put(node)
             return node
         self.nodes.register = AsyncMock(side_effect=register)
+        self.nodes.health = AsyncMock(return_value={'hostname': 'test-computer', 'system': 'Darwin'})
         self.bot = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(reply_text=AsyncMock())))
         self.wizard = NodeWizard(self.state, self.nodes, allowed_users={7, 9}, guardian_topic=80)
         self.message = SimpleNamespace(chat_id=7, message_thread_id=80, reply_text=AsyncMock())
@@ -53,6 +54,7 @@ class NodeWizardTests(unittest.IsolatedAsyncioTestCase):
         await self.wizard.begin(self.update())
         job = self.state.active(7, 80, 7)
         await self.command(self.wizard.text, self.update(text='work-mac'))
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:existing"))
         await self.command(self.wizard.text, self.update(text='mac-ssh'))
         self.assertEqual(self.state.get(job['id'])['state'], 'node_root')
         await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:root"))
@@ -66,7 +68,7 @@ class NodeWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state.get(job['id'])['state'], 'done')
         await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:register"))
         self.nodes.register.assert_awaited_once()
-        self.assertEqual(self.registry.get('work-mac')['name'], 'work-mac')
+        self.assertEqual(self.registry.get(job['data']['id'])['name'], 'work-mac')
 
     async def test_foreign_user_cannot_confirm_a_registration(self):
         job = self.state.create(7, 80, 7, state='node_confirm', data={'kind':'node', 'id':'work-mac'})
@@ -95,15 +97,125 @@ class NodeWizardTests(unittest.IsolatedAsyncioTestCase):
         self.nodes.inspect.side_effect = NodeUnavailable('work-mac')
         job = self.state.create(7,80,7,state='node_checking',data={'kind':'node','id':'work-mac','name':'Mac','ssh_host':'mac'})
         await self.wizard.run(self.bot, job['id'], self.message)
-        self.assertEqual(self.state.get(job['id'])['state'], 'node_host')
+        self.assertEqual(self.state.get(job['id'])['state'], 'node_failed')
+        self.assertEqual(self.state.get(job['id'])['data']['failed_state'], 'node_checking')
         self.nodes.register.assert_not_awaited()
-        self.assertIn('work-mac', self.bot.send_message.await_args.kwargs['text'])
+        self.assertIn('work-mac', self.message.reply_text.await_args.args[0])
 
     async def test_project_wizard_and_node_registration_do_not_capture_each_others_input(self):
         self.state.create(7,80,7,state='name',data={})
         await self.wizard.begin(self.update())
         self.assertEqual(len(self.state.in_states(['node_name'])), 0)
         self.assertIn('/cancel', self.message.reply_text.await_args.args[0])
+
+    def device(self, node_id='work-mac', name='m4'):
+        return self.registry.put({'id': node_id, 'name': name, 'ssh_host': node_id, 'identity': 'a'*64,
+            'home': '/Users/test', 'workspace_root': '/Users/test/workspace', 'registered': True})
+
+    async def test_nodes_opens_object_list_with_live_status_then_detail_actions(self):
+        one = self.device()
+        two = self.device('home-mac', '家中电脑')
+        async def health(node):
+            if node['id'] == two['id']:
+                raise NodeUnavailable(node['id'])
+            return {'system': 'Darwin', 'hostname': 'Mac'}
+        self.nodes.health.side_effect = health
+        panel = SimpleNamespace(chat_id=7, message_thread_id=80, message_id=123,
+                                edit_text=AsyncMock(), reply_text=AsyncMock())
+        self.message.reply_text.return_value = panel
+        await self.command(self.wizard.start, self.update())
+        call = self.message.reply_text.await_args
+        labels = [r[0].text for r in call.kwargs['reply_markup'].inline_keyboard]
+        self.assertTrue(any(label.startswith('m4 · ') for label in labels))
+        self.assertFalse(any('新建项目' in label or '配置 m4' in label for label in labels))
+        await asyncio.gather(*self.wizard.tasks.values())
+        text = panel.edit_text.await_args.args[0]
+        self.assertIn('m4 · 🟢 在线', text)
+        self.assertIn('家中电脑 · ⚫ 离线', text)
+        await self.command(self.wizard.callback, self.update(callback='nd:detail:' + node_key(one)))
+        labels = [r[0].text for r in self.message.reply_text.await_args.kwargs['reply_markup'].inline_keyboard]
+        for label in ['在此节点新建项目', '修改名称', '默认工作区', '修改连接', '移除节点', '返回节点列表']:
+            self.assertIn(label, labels)
+
+    async def test_rename_and_confirmed_remove_restore_preserve_device_and_grants(self):
+        node = self.device(name='原名称')
+        grant = self.registry.grants / 'misc.json'
+        private_json(grant, {'node_id': node['id'], 'project_id': 'misc', 'ssh_command': ['ssh', 'work-mac', 'bridge'],
+            'projects': {'misc': {'enabled': True, 'secret': 's'*48, 'roots': ['/Users/test/workspace/misc']}}})
+        original = grant.read_bytes()
+        await self.command(self.wizard.callback, self.update(callback='nd:rename:' + node_key(node)))
+        await self.command(self.wizard.text, self.update(text='m4'))
+        self.assertEqual(self.registry.get(node['id'])['name'], 'm4')
+        self.nodes.inspect.assert_not_awaited()
+        self.nodes.register.assert_not_awaited()
+        await self.command(self.wizard.callback, self.update(callback='nd:remove:' + node_key(node)))
+        job = self.state.active(7, 80, 7)
+        self.assertIn('不是撤销已有项目访问', self.message.reply_text.await_args.args[0])
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:delete", user=9))
+        self.assertIsNotNone(self.registry.get(node['id']))
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:delete"))
+        self.assertEqual(self.registry.all(), [])
+        await self.command(self.wizard.callback, self.update(callback='nd:restore:' + node_key(node)))
+        self.assertEqual(self.registry.get(node['id'])['name'], 'm4')
+        self.assertEqual(grant.read_bytes(), original)
+
+    async def test_fresh_device_guide_waits_for_public_key_setup_and_host_fingerprint_before_inspection(self):
+        await self.wizard.begin(self.update())
+        job = self.state.active(7, 80, 7)
+        await self.command(self.wizard.text, self.update(text='新电脑'))
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:setup"))
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:macos"))
+        guide = self.message.reply_text.await_args.args[0]
+        self.assertIn('远程登录', guide)
+        self.assertIn('authorized_keys', guide)
+        self.assertNotIn('OPENSSH PRIVATE KEY', guide)
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:prepared"))
+        await self.command(self.wizard.text, self.update(text='test@192.0.2.10'))
+        self.wizard.enrollment.scan = AsyncMock(return_value={'fingerprints': ['SHA256:expected'],
+            'host_keys': '192.0.2.10 ssh-ed25519 AAAA\n'})
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:port"))
+        await self.wizard.tasks[job['id']]
+        current = self.state.get(job['id'])
+        self.assertEqual(current['state'], 'node_trust')
+        self.nodes.inspect.assert_not_awaited()
+        known = Path(current['data']['ssh_connection']['known_hosts'])
+        self.assertFalse(known.exists())
+        self.assertIn('SHA256:expected', self.message.reply_text.await_args.args[0])
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:trust"))
+        self.assertTrue(known.is_file())
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:root"))
+        await self.wizard.tasks[job['id']]
+        self.assertEqual(self.state.get(job['id'])['state'], 'node_confirm')
+        self.nodes.register.assert_not_awaited()
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:register"))
+        await self.wizard.tasks[job['id']]
+        self.assertEqual(self.state.get(job['id'])['state'], 'done')
+        self.assertEqual(self.nodes.inspect.await_args.args[0]['host'], '192.0.2.10')
+
+    async def test_slow_first_panel_response_does_not_rewind_a_finished_inspection(self):
+        job = self.state.create(7, 80, 7, state='node_checking', data={'kind': 'node'})
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def slow(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return SimpleNamespace(message_id=123)
+        self.message.reply_text.side_effect = slow
+        task = asyncio.create_task(self.wizard.present(self.message, job))
+        await entered.wait()
+        self.state.save(job, 'node_confirm', name='m4', identity='a'*64)
+        release.set()
+        await task
+        saved = self.state.get(job['id'])
+        self.assertEqual(saved['state'], 'node_confirm')
+        self.assertEqual(saved['data']['identity'], 'a'*64)
+        self.assertEqual(saved['data']['panel_id'], 123)
+
+    async def test_quick_stop_is_not_consumed_as_a_new_node_name(self):
+        job = self.state.create(7, 80, 7, state='node_name', data={'kind':'node'})
+        for text in ['⏹ 中断','📸 看终端']:
+            await self.wizard.text(self.update(text=text), self.context)
+        self.assertEqual(self.state.get(job['id'])['state'], 'node_name')
+        self.message.reply_text.assert_not_awaited()
 
 
 class RemoteProjectWizardTests(unittest.IsolatedAsyncioTestCase):
@@ -176,7 +288,7 @@ class RemoteProjectWizardTests(unittest.IsolatedAsyncioTestCase):
             await self.wizard.start(update,SimpleNamespace(args=['new-project']))
         call = message.reply_text.await_args
         labels = [row[0].text for row in call.kwargs['reply_markup'].inline_keyboard]
-        self.assertIn('服务器 · ~/workspace',labels)
+        self.assertIn('服务器 · ' + str(self.root/'server-workspace'), labels)
         self.assertIn('工作 Mac',labels)
         job = self.wizard.state.active(7,80,7)
         key = next(iter(job['data']['node_choices']))
@@ -205,3 +317,48 @@ class RemoteProjectWizardTests(unittest.IsolatedAsyncioTestCase):
         await self.wizard.tasks[self.job['id']]
         self.nodes.create_project.assert_awaited_once()
         self.assertEqual(self.wizard.state.get(self.job['id'])['state'],'done')
+
+    async def test_node_detail_starts_creation_on_that_node_and_back_keeps_the_project_name(self):
+        self.wizard.state.save(self.job, 'cancelled')
+        message = SimpleNamespace(chat_id=7, message_thread_id=80, reply_text=AsyncMock())
+        update = SimpleNamespace(effective_message=message, effective_user=SimpleNamespace(id=7))
+        node = self.registry.get('work-mac')
+        await self.wizard.start_on_node(update, SimpleNamespace(), node)
+        job = self.wizard.state.active(7, 80, 7)
+        self.assertEqual(job['state'], 'name')
+        self.assertEqual(job['data']['node_id'], 'work-mac')
+        self.assertIn('/Users/a/workspace', message.reply_text.await_args.args[0])
+        message.text = 'second-project'
+        with self.assertRaises(ApplicationHandlerStop):
+            await self.wizard.name(update, SimpleNamespace())
+        self.assertIn('/Users/a/workspace/second-project', message.reply_text.await_args.args[0])
+        update.callback_query = SimpleNamespace(data=f"newp:{job['id']}:location", message=message, answer=AsyncMock())
+        with self.assertRaises(ApplicationHandlerStop):
+            await self.wizard.callback(update, SimpleNamespace())
+        current = self.wizard.state.get(job['id'])
+        self.assertEqual(current['state'], 'location')
+        self.assertEqual(current['data']['name'], 'second-project')
+        self.nodes.health = AsyncMock(return_value={'system': 'Darwin'})
+        self.wizard.node_wizard = NodeWizard(self.wizard.state, self.nodes, allowed_users={7}, guardian_topic=80,
+                                            projects=self.wizard)
+        update.callback_query.data = f"newp:{job['id']}:node_back"
+        update.callback_query.edit_message_text = AsyncMock()
+        with self.assertRaises(ApplicationHandlerStop):
+            await self.wizard.callback(update, SimpleNamespace())
+        self.assertEqual(self.wizard.state.get(job['id'])['state'], 'cancelled')
+        self.assertIsNone(self.wizard.state.active(7, 80, 7))
+        await asyncio.gather(*self.wizard.node_wizard.tasks.values())
+
+    async def test_removed_node_is_not_presented_as_a_server_project(self):
+        self.registry.remove('work-mac')
+        message = SimpleNamespace(chat_id=7, message_thread_id=80, reply_text=AsyncMock())
+        await self.wizard.present(message, self.job)
+        text = message.reply_text.await_args.args[0]
+        self.assertIn('所选节点已移除', text)
+        self.assertNotIn(str(self.root/'server-workspace'/'new-project'), text)
+        update = SimpleNamespace(effective_message=message, effective_user=SimpleNamespace(id=7),
+            callback_query=SimpleNamespace(data=f"newp:{self.job['id']}:create", message=message, answer=AsyncMock()))
+        with self.assertRaises(ApplicationHandlerStop):
+            await self.wizard.callback(update, SimpleNamespace(bot=self.bot))
+        self.nodes.create_project.assert_not_awaited()
+        self.assertFalse(self.client.sessions)

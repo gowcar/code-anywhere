@@ -93,7 +93,18 @@ class Provisioner:
         node.update(registered=True, system=reply['system'], shell_sandbox=reply['shell_sandbox'],
                     remote_release=reply['release'], remote_python=reply['python'], socket=reply['socket'],
                     local_release=str(release), revision=revision)
+        if existing and transport(existing) != transport(data):
+            self.update_grant_connections(node['id'], transport(data))
         return self.registry.put(node)
+
+    def update_grant_connections(self, node_id, connection):
+        from .policy import load_config
+        from .manage import inventory
+        for grant in inventory(self.registry.grants):
+            if grant['node_id'] == node_id:
+                doc = load_config(grant['proxy_config'])
+                doc['ssh_command'] = [*ssh_argv(connection), doc['ssh_command'][-1]]
+                private_json(grant['proxy_config'], doc)
 
     async def health(self, node):
         if not node.get('registered') and node.get('legacy_config'):
@@ -121,13 +132,8 @@ class Provisioner:
             raise NodeProvisionError('identity')
         # Each grant keeps its secret, roots, capabilities and bridge command.
         # Repeating this saved operation completes any interrupted local updates.
-        from .policy import load_config
-        from .manage import inventory
-        for grant in inventory(self.registry.grants) if transport(node) != transport(data) else []:
-            if grant['node_id'] == node['id']:
-                doc = load_config(grant['proxy_config'])
-                doc['ssh_command'] = [*ssh_argv(transport(data)), doc['ssh_command'][-1]]
-                private_json(grant['proxy_config'], doc)
+        if transport(node) != transport(data):
+            self.update_grant_connections(node['id'], transport(data))
         return self.registry.configure({**node, 'ssh_host': data['ssh_host'],
             'ssh_connection': data.get('ssh_connection'), 'workspace_root': data['workspace_root']})
 
@@ -164,7 +170,7 @@ class Provisioner:
             doc['provisioning']['status'] = 'pending'
             private_json(path, doc)
         try:
-            reply = await self.runner(node['ssh_host'], {'action': 'create_project', 'operation_id': operation_id,
+            reply = await self.runner(transport(node), {'action': 'create_project', 'operation_id': operation_id,
                 'node_id': node_id, 'identity': node['identity'], 'workspace_root': node['workspace_root'],
                 'name': name, 'project_id': project, 'grant': grant})
         except NodeProvisionError as exc:

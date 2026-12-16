@@ -266,12 +266,15 @@ class OfflineTests(unittest.IsolatedAsyncioTestCase):
                     'workspace_root':'/Users/a/workspace','registered':True,'shell_sandbox':True,
                     'remote_release':'/private/release','remote_python':'/usr/bin/python3','socket':'/private/socket',
                     'local_release':'/private/local-release'}
+            node['ssh_connection'] = {'host':'127.0.0.1','user':'user','port':2222,
+                                     'identity_file':'/private/key','known_hosts':'/private/hosts'}
             registry.put(node)
             runner = AsyncMock(side_effect=NodeProvisionError('exists'))
             provision = Provisioner(registry,runner=runner)
             operation = 'd'*32
             with self.assertRaises(NodeProvisionError):
                 await provision.create_project('work-mac','existing',operation)
+            self.assertEqual(runner.await_args.args[0], node['ssh_connection'])
             path = registry.grants/('project_'+operation+'--work-mac.json')
             before = json.loads(path.read_text())
             runner.side_effect = None

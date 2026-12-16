@@ -9,22 +9,40 @@ connection uses the existing SSH reverse tunnel; it needs no new public port.
 
 Use the **Guardian Topic** for both flows:
 
-- `/nodes`: list named devices, check current connectivity, configure an existing
-  device, or press **注册远程节点**.
-- Registration asks for a fixed device name, an already-authorized SSH alias and
-  a remote workspace (default `~/workspace`). A read-only connection check shows
-  the device identity, hostname, operating system and resolved workspace before
-  **确认注册** installs the Node Agent service.
+- `/nodes` always opens the device list and refreshes online/offline status in
+  the background. Select a device for its detail panel: check connectivity,
+  rename it, change its default workspace or connection, create a project on
+  that device, or remove it. The top-level list contains devices and registration.
+- **注册新节点** first asks for a display name, then offers guided setup or an
+  existing server SSH alias. Guided setup explains enabling SSH and Python 3.10+,
+  gives a device-specific public-key installation command, asks for user/host/port,
+  and shows the actual SSH fingerprint. The user compares it on the device and
+  explicitly confirms before the connection is trusted. No existing SSH alias
+  or server terminal editing is required for this path.
+- Choose a remote workspace (default `~/workspace`). A read-only check shows
+  the actual identity, hostname, operating system and resolved workspace. Only
+  **安装并完成接入** installs the Agent. New device IDs are independent of names;
+  changing a display name preserves the device identity and all project grants.
 - `/new`: choose the server or a registered Node, enter the project name, review
   its actual destination and scope, then press **创建项目**. `/new project-name`
   skips typing the name but still asks for the destination and confirmation.
 
-The server must already have key-based SSH access and a verified host key for
-that connection, including any required reverse tunnel. Unknown SSH host keys
-are refused. Do not send passwords or private keys through Telegram. An offline
+The server must be able to reach the device's SSH address. Guided enrollment
+sets up key-based access and a separately verified host key; existing aliases
+can reuse their authorized reverse tunnel. Automatic NAT traversal or creating
+a new public relay is not part of enrollment. macOS setup requires a logged-in
+desktop user; Linux requires Python 3.10+ and working user systemd. User services
+start at login; enable user linger when Linux must run without a login.
+Unknown or changed SSH host keys are refused. Do not send passwords or private keys through Telegram. An offline
 Node cannot be enrolled or create directories; a failed step can be retried when
 its connection returns. Other Guardian conversations remain usable while checks
 and installation run in the background.
+
+The wizard keeps one resumable panel with explicit steps, back/change buttons
+and retained input. Failed checks retry the saved step. `/nodes` still opens the
+list and offers continuation of unfinished settings. Pending project creation
+and Node settings do not capture each other's text. `/new` also has explicit
+location/name/confirmation steps and can change location while retaining the name.
 
 Device registration is independent of Project Grants. Owner-only
 `~/.config/code-anywhere/node-registry.json` stores fixed IDs, names, verified
@@ -32,20 +50,32 @@ identity, SSH connection, workspace and service release metadata. Each project
 has a separate signing secret and exact directory grant under `nodes/`. A model
 cannot use the registration workspace as a filesystem grant or select a different
 project. Configuring an existing device preserves all its previous project grants
-and refuses replacement by another machine. Registration does not restart an
+and refuses replacement by another machine. Workspace/connection maintenance
+does not restart the Agent or move existing projects. A verified connection
+change updates each project's SSH transport while retaining secrets, scopes,
+capabilities and its bridge command. Registration does not restart an
 Agent with running jobs.
 
-Existing grant-only devices such as `work-mac` appear as **待完善注册**. Their
-current projects keep working; confirm the future project workspace through
-`/nodes` before using them for new remote projects. Their parent directories are
-never silently authorized.
+Existing grant-only devices show their confirmed display name, or a friendly
+label based on the associated project. Their status uses an actual signed
+`node.info` check. Missing default-workspace metadata does not mean offline or a
+new computer. Their current projects keep working; confirm the future project
+workspace through the detail panel before creating new remote projects. Their
+parent directories are never silently authorized.
+
+**移除节点** confirms its exact effect: hide it from management/new-project choices,
+retain remote files, Agent and existing project grants. It does not revoke those
+grants. Removed entries can be restored and do not reappear merely because a
+legacy grant is rediscovered. Account/access revocation is a separate operation.
 
 Remote creation atomically initializes the project directory, AGENTS and recon
 on the Node, then verifies its signed project access. The server stores only
 connection instructions and the scoped MCP configuration, with native server
 file/command tools denied. The authoritative external brain remains on the Node.
 The wizard then verifies the model, creates the durable Thread and Topic, and
-returns the native WebUI link. It saves remote completion before creating the
+returns the project's Telegram Topic. The native Projects client discovers
+managed projects, and the Session gets its theme from the first real user message.
+It saves remote completion before creating the
 server context, so retries do not create another directory, grant or session.
 Definite name collisions allow choosing another name without overwriting data.
 

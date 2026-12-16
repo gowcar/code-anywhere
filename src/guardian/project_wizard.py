@@ -21,6 +21,7 @@ from src.opencode.store import Store
 from src.opencode.thread_store import conversation_url
 from src.node_agent.provision import Provisioner
 from src.node_agent.errors import NodeUnavailable, NodeProvisionError
+from .panels import QUICK_ACTIONS, present_panel
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ def rename_new_directory(source, target):
 class WizardState:
     def __init__(self, path):
         self.path = Path(path)
+        self.panel_locks = {}
 
     def connection(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -103,6 +105,18 @@ class WizardState:
         finally:
             db.close()
         return self.get(job['id'])
+
+    def update_data(self, wid, **values):
+        db = self.connection()
+        try:
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                row = db.execute('SELECT data FROM project_wizards WHERE id=?', (wid,)).fetchone()
+                if row:
+                    data = {**json.loads(row['data']), **values}
+                    db.execute('UPDATE project_wizards SET data=? WHERE id=?', (json.dumps(data), wid))
+        finally:
+            db.close()
 
 
 class ProjectWizard:
@@ -202,10 +216,30 @@ class ProjectWizard:
     async def reply(self, message, text, **kwargs):
         # Private-chat Topics do not consistently carry forum flags. Route
         # explicitly instead of relying on reply_text's forum-only defaults.
-        return await message.reply_text(text, message_thread_id=self.guardian_topic, **kwargs)
+        return await message.reply_text(text, message_thread_id=self.guardian_topic, parse_mode=None, **kwargs)
+
+    async def show(self, message, job, text, **kwargs):
+        await present_panel(message, job, self.state, self.guardian_topic, text, kwargs.get('reply_markup'))
+
+    async def start_on_node(self, update, context, node):
+        if not self.permitted(update):
+            return
+        m = update.effective_message
+        if self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id):
+            await self.reply(m, '已有流程尚未完成，请先继续，或 /cancel 后再在此节点创建项目。')
+            return
+        current = self.nodes.registry.get(node['id'])
+        if not current or not current.get('registered'):
+            await self.reply(m, '节点已移除或尚未设置工作区，请返回 /nodes 检查。')
+            return
+        job = self.state.create(m.chat_id, m.message_thread_id, update.effective_user.id,
+            state='name', data={'node_id': current['id'], 'origin_node': current['id']})
+        await self.present(m, job)
 
     @staticmethod
     def keyboard(job, *buttons):
+        if job['data'].get('origin_node') and job['state'] in {'location', 'name', 'confirm'}:
+            buttons = (*buttons, ('返回节点详情', 'node_back'))
         return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"newp:{job['id']}:{action}")]
                                       for label, action in buttons])
 
@@ -229,43 +263,57 @@ class ProjectWizard:
         raise ApplicationHandlerStop
 
     async def present(self, message, job):
+        if job['state'] in {'name', 'confirm'} and job['data'].get('node_id'):
+            node = self.nodes.registry.get(job['data']['node_id'])
+            if not node or not node.get('registered'):
+                await self.show(message, job, '所选节点已移除或尚未就绪，请重新选择位置；项目名称已保留。',
+                    reply_markup=self.keyboard(job, ('重新选择位置', 'location'), ('取消', 'cancel')))
+                return
         if job['state'] == 'location':
             import hashlib
             nodes = [n for n in self.nodes.registry.all() if n.get('registered')]
             choices = {hashlib.sha256(n['id'].encode()).hexdigest()[:10]: n['id'] for n in nodes}
             job = self.state.save(job, 'location', node_choices=choices)
-            buttons = [('服务器 · ~/workspace', 'local')]
+            root = self.config()['workspace_root']
+            home = str(Path.home())
+            root_label = '~' + root[len(home):] if root == home or root.startswith(home + '/') else root
+            buttons = [('服务器 · ' + root_label, 'local')]
             buttons.extend((n['name'], 'n_' + key) for key, nid in choices.items()
                            for n in nodes if n['id'] == nid)
             buttons.append(('取消', 'cancel'))
-            await self.reply(message, '新建项目：请选择创建位置。\n远程节点可在 /nodes 注册和检查。',
+            await self.show(message, job, '新建项目 · 1/3 选择位置\n远程节点可在 /nodes 注册和检查。',
                                      reply_markup=self.keyboard(job, *buttons))
         elif job['state'] == 'name':
             root = self.config()['workspace_root']
             node = self.nodes.registry.get(job['data']['node_id']) if job['data'].get('node_id') else None
             where = node['name'] + ' · ' + node['workspace_root'] if node else root
-            await self.reply(message, f'新建项目\n位置：{where}\n\n请输入项目名称，目录会自动创建。',
-                                     reply_markup=self.keyboard(job, ('取消', 'cancel')))
+            await self.show(message, job, f'新建项目 · 2/3 项目名称\n位置：{where}\n\n请输入项目名称，目录会自动创建。',
+                                     reply_markup=self.keyboard(job, ('修改位置', 'location'), ('取消', 'cancel')))
         elif job['state'] == 'confirm':
             root = self.config()['workspace_root']
             node = self.nodes.registry.get(job['data']['node_id']) if job['data'].get('node_id') else None
             where = node['name'] + ' · ' + str(Path(node['workspace_root']) / job['data']['name']) if node else str(Path(root) / job['data']['name'])
             permissions = ('\n将仅授权该项目目录的文件读写' + ('和受限命令。' if node['shell_sandbox'] else '；此节点未启用受限命令。')) if node else ''
-            await self.reply(message, f"项目：{job['data']['name']}\n位置：{where}{permissions}\n\n"
-                '将初始化外脑、创建会话和长期 Thread，并建立项目 TG Topic。',
-                reply_markup=self.keyboard(job, ('创建项目', 'create'), ('修改名称', 'rename'), ('取消', 'cancel')))
+            await self.show(message, job, f"新建项目 · 3/3 确认\n项目：{job['data']['name']}\n位置：{where}{permissions}\n\n"
+                '将创建新目录、初始化项目记忆、准备会话，并建立项目 TG Topic。'
+                '\n项目会出现在原生 Projects 列表；首条用户消息会生成会话主题名。已有同名目录不覆盖。',
+                reply_markup=self.keyboard(job, ('创建项目', 'create'), ('修改名称', 'rename'), ('修改位置', 'location'), ('取消', 'cancel')))
         elif job['state'] == 'topic_unknown':
-            await self.reply(message, '项目和会话已就绪，但 Telegram 创建 Topic 的结果尚未确认。为避免重复 Topic，已停止重复创建；项目数据保留。')
+            await self.show(message, job, '项目和会话已就绪，但 Telegram 创建 Topic 的结果尚未确认。为避免重复 Topic，已停止重复创建；项目数据保留。')
         elif job['state'] == 'done':
-            await self.reply(message, f"项目 {job['data']['name']} 已创建，请到对应 Topic 交谈。")
+            await self.show(message, job, f"项目 {job['data']['name']} 已创建，请到对应 Topic 交谈。")
         else:
-            await self.reply(message, '这个项目的创建流程尚未完成，可继续重试；已完成的步骤会复用。',
+            progress = {'creating': '正在创建目录', 'remote_ready': '远程目录已就绪', 'folder': '目录已就绪，正在验证会话',
+                        'session': '会话已就绪，正在关联项目', 'thread': '正在创建 Telegram Topic', 'topic': '正在完成 Topic 绑定'}
+            await self.show(message, job, progress.get(job['state'], '创建流程尚未完成') + '。\n已完成步骤会保留，可继续重试。',
                                      reply_markup=self.keyboard(job, ('继续创建', 'create')))
 
     async def name(self, update, context):
         if not self.permitted(update):
             return
         m = update.effective_message
+        if m.text in QUICK_ACTIONS:
+            return
         job = self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id)
         if not job or job['data'].get('kind') == 'node' or job['state'] != 'name':
             return
@@ -313,6 +361,16 @@ class ProjectWizard:
                 await query.edit_message_text('已取消，未创建项目。')
             elif action == 'rename' and job['state'] in {'name', 'confirm'}:
                 await self.present(query.message, self.state.save(job, 'name'))
+            elif action == 'location' and job['state'] in {'location', 'name', 'confirm'}:
+                await self.present(query.message, self.state.save(job, 'location', node_id=None))
+            elif action == 'node_back' and job['state'] in {'location', 'name', 'confirm'}:
+                node = self.nodes.registry.get(job['data'].get('origin_node'))
+                if node:
+                    self.state.save(job, 'cancelled')
+                    await query.edit_message_text('已返回节点详情，未创建项目。', parse_mode=None)
+                    await self.node_wizard.detail(query.message, node, edit=False, refresh=True)
+                else:
+                    await self.present(query.message, job)
             elif job['state'] == 'location' and (action == 'local' or action.startswith('n_')):
                 node_id = job['data'].get('node_choices', {}).get(action[2:]) if action != 'local' else None
                 if action != 'local' and not node_id:
@@ -322,6 +380,11 @@ class ProjectWizard:
                     await self.present(query.message, job)
             elif action == 'create' and job['state'] not in {'location', 'name', 'cancelled', 'topic_unknown', 'done'}:
                 if job['state'] == 'confirm':
+                    if job['data'].get('node_id'):
+                        node = self.nodes.registry.get(job['data']['node_id'])
+                        if not node or not node.get('registered'):
+                            await self.present(query.message, job)
+                            raise ApplicationHandlerStop
                     job = self.state.save(job, 'creating')
                 self.launch(context.bot, job, query.message)
                 await query.edit_message_text('正在创建项目；完成后会通知你，可以继续在 Guardian 交谈。')
