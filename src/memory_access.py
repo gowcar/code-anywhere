@@ -22,7 +22,7 @@ class MemoryAccess:
         try:
             info = await connection.call('node.info')
             if 'project-memory-v1' not in info.get('features', []):
-                raise ValueError('这台设备的 Agent 尚不支持记忆管理；请先在节点设置中升级 Agent，现有项目和外脑仍保留。')
+                raise ValueError('这台设备的 Agent 尚不支持记忆管理；在节点详情设置默认工作区并启用管理服务，已注册设备可点“更新 Agent”；现有项目和外脑保留。')
             try:
                 return await connection.call('memory.write' if operation in {'add', 'revise'} else 'memory.read',
                     {'root': self.root, 'action': operation, 'arguments': params})

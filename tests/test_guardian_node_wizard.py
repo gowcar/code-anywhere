@@ -219,6 +219,20 @@ class NodeWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state.get(job['id'])['state'], 'node_name')
         self.message.reply_text.assert_not_awaited()
 
+    async def test_agent_upgrade_is_separate_from_connection_maintenance_and_waits_for_confirmation(self):
+        node=self.device()
+        await self.command(self.wizard.callback,self.update(callback='nd:upgrade:'+node_key(node)))
+        job=self.state.active(7,80,7)
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:root"))
+        await self.wizard.tasks[job['id']]
+        self.nodes.register.assert_not_awaited()
+        self.assertIn('确认更新 Agent',self.message.reply_text.await_args.args[0])
+        self.assertIn('有运行任务时会拒绝',self.message.reply_text.await_args.args[0])
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:register"))
+        await self.wizard.tasks[job['id']]
+        self.nodes.register.assert_awaited_once()
+        self.assertEqual(self.state.get(job['id'])['state'],'done')
+
     async def test_connection_only_edit_verifies_then_saves_without_workspace_or_installation_for_all_devices(self):
         for registered in (False, True):
             with self.subTest(registered=registered):

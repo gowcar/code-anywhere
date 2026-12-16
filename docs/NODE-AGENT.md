@@ -56,6 +56,8 @@ change updates each project's SSH transport while retaining secrets, scopes,
 capabilities and its bridge command. Registration does not restart an
 Agent with running jobs.
 
+Registered devices also offer **更新 Agent**. This is a separate, explicit installation confirmation: it preserves files and grants, checks for running jobs, and restarts the Agent only after that confirmation. Ordinary connection/workspace maintenance still does not restart it. Grant-only devices first enable the management service through their default-workspace setup.
+
 Existing grant-only devices show their confirmed display name, or a friendly
 label based on the associated project. Their status uses an actual signed
 `node.info` check. Missing default-workspace metadata does not mean offline or a

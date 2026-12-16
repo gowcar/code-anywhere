@@ -187,6 +187,8 @@ class NodeWizard:
                    ('修改名称', 'rename:' + key), ('默认工作区', 'workspace:' + key),
                    ('修改连接', 'connection:' + key), ('移除节点', 'remove:' + key),
                    ('返回节点列表', 'list:all')]
+        if node.get('registered'):
+            buttons.insert(-1, ('更新 Agent', 'upgrade:' + key))
         sent = await self.panel(message, '\n'.join(lines), self.menu(*buttons), edit=edit)
         if refresh:
             async def refresh_detail():
@@ -207,7 +209,9 @@ class NodeWizard:
             data['existing'] = True
             if mode == 'connection':
                 data['edit_connection'] = True
-        state = {'rename': 'node_rename', 'workspace': 'node_root', 'remove': 'node_delete'}.get(mode)
+            if mode == 'upgrade':
+                data['upgrade_agent'] = True
+        state = {'rename': 'node_rename', 'workspace': 'node_root', 'upgrade': 'node_root', 'remove': 'node_delete'}.get(mode)
         state = state or ('node_method' if node else 'node_name')
         if state == 'node_root' and not data.get('ssh_host') and not data.get('ssh_connection'):
             state = 'node_method'
@@ -282,11 +286,14 @@ class NodeWizard:
                     '\n可直接使用默认值，也可输入绝对目录或 ~/ 开头的路径。\n每个新项目单独授权；已有项目目录不会移动或扩大授权。')
             buttons = [('使用 ' + root, 'root'), ('修改连接', 'method'), *buttons]
         elif state == 'node_confirm':
-            configured = data.get('registered', False)
+            configured = data.get('registered', False) and not data.get('upgrade_agent')
             heading = ('确认修改设置 · 2/2' if configured else '确认启用新项目创建 · 2/2') if data.get('existing') else '5/5 确认安装并接入'
             install = ('将补充新项目工作区并验证管理服务；如需升级 Agent，会保留已有项目。若有任务运行，请稍后重试。'
                        if data.get('existing') else
                        '将安装并验证登录后自动启动的 Node Agent；Linux 无登录持续运行需先启用 linger。若已有任务运行，请稍后重试安装。')
+            if data.get('upgrade_agent'):
+                heading = '确认更新 Agent'
+                install = '将更新并重启 Agent，保留工作区、文件和全部项目授权；有运行任务时会拒绝更新，请稍后重试。'
             text = (f"{heading}\n设备：{data['name']}\n"
                     f"主机：{data['hostname']} · {data['system']}\n工作区：{data['workspace_root']}\n"
                     + ('连接：' + data['ssh_host']) + '\n\n' +
@@ -295,6 +302,8 @@ class NodeWizard:
                     '项目内文件读写；此系统不提供受限命令。') +
                     '\n离线仍可聊天；远程读写明确报离线，不改用服务器文件。')
             label = '保存设置' if configured else '启用并验证' if data.get('existing') else '安装并完成接入'
+            if data.get('upgrade_agent'):
+                label = '更新并验证'
             buttons = [(label, 'register'), ('修改工作区', 'root_edit'), *buttons]
         elif state == 'node_delete':
             node = self.provisioner.registry.get(data['id'])
@@ -486,7 +495,7 @@ class NodeWizard:
                     await self.detail(message, node, refresh=True)
                 except ValueError as exc:
                     await self.reply(message, str(exc))
-        elif key in {'detail', 'check', 'edit', 'rename', 'workspace', 'connection', 'remove', 'project'}:
+        elif key in {'detail', 'check', 'edit', 'rename', 'workspace', 'connection', 'upgrade', 'remove', 'project'}:
             node = self.find(action)
             if not node:
                 await self.reply(message, '节点已移除或列表过期，请用 /nodes 刷新。')
@@ -560,7 +569,8 @@ class NodeWizard:
                     self.launch(context.bot, job, message)
                     await self.present(message, job)
                 elif action == 'register' and state in {'node_confirm', 'node_registering'}:
-                    target = 'node_reconnecting' if data.get('edit_connection') else 'node_configuring' if data.get('registered') else 'node_registering'
+                    target = ('node_reconnecting' if data.get('edit_connection') else 'node_configuring'
+                              if data.get('registered') and not data.get('upgrade_agent') else 'node_registering')
                     job = self.state.save(job, target)
                     self.launch(context.bot, job, message)
                     await self.present(message, job)
