@@ -240,6 +240,7 @@ def scaffold(name):
 
 Project Context lives in recon/ on this computer.
 - Read recon/PROGRESS.md before work and after context changes.
+- Search recon/wiki/MEMORY.json for relevant active memories; candidates are unverified and current user instructions take precedence.
 - Record completed answers, pending questions, decisions and the exact next action.
 - Keep PROGRESS at most 250 lines. Move stable knowledge into recon/wiki/.
 - Preserve user approval boundaries across sessions.

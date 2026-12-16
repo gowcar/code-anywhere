@@ -73,7 +73,20 @@ class NodeDaemon:
             require(value, method)
             return {"node_id": load_config(self.config_path)["node_id"], "os": platform.system(),
                     "project_id": project, "roots": value["roots"], "capabilities": value["capabilities"],
+                    "features": ["project-memory-v1"],
                     "shell_sandbox": platform.system() == "Darwin" and Path("/usr/bin/sandbox-exec").exists()}
+        if method in {'memory.read', 'memory.write'}:
+            require(value, 'fs.write' if method == 'memory.write' else 'fs.read')
+            action = params['action']
+            allowed = {'add', 'revise'} if method == 'memory.write' else {'search', 'get', 'document', 'summary'}
+            if action not in allowed:
+                raise PermissionError('Memory operation is not granted')
+            parent, _ = restricted_parent(value, params['root'].rstrip('/') + '/recon/wiki/MEMORY.json')
+            try:
+                from src.project_memory import MemoryStore
+                return getattr(MemoryStore(params['root'], parent_fd=parent), action)(**params.get('arguments', {}))
+            finally:
+                os.close(parent)
         if method == "fs.read":
             require(value, method)
             parent, name = restricted_parent(value, params["path"])

@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
-import tempfile
+import stat
 import uuid
 
 KINDS = {'constraint', 'decision', 'lesson', 'fact'}
@@ -58,13 +58,19 @@ def tokens(text):
 
 
 class MemoryStore:
-    def __init__(self, root):
+    def __init__(self, root, *, parent_fd=None):
         self.root = Path(root).expanduser().resolve(strict=True)
         if not self.root.is_dir():
             raise ValueError('项目目录不存在。')
         self.path = self.root / RELATIVE_PATH
+        self.parent_fd = parent_fd
+
+    def filename(self, name):
+        return name if self.parent_fd is not None else str(self.path.parent / name)
 
     def paths(self, *, create=False):
+        if self.parent_fd is not None:
+            return  # Node callers supply an already-authorized, no-symlink directory FD.
         # A managed memory must stay inside this exact project, including on Nodes.
         parent = self.root
         for part in ('recon', 'wiki'):
@@ -78,11 +84,18 @@ class MemoryStore:
 
     def document(self):
         self.paths()
-        if not self.path.exists():
+        try:
+            fd = os.open(self.filename(self.path.name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.parent_fd)
+        except FileNotFoundError:
             return {'schema': 1, 'project': str(self.root), 'entries': {}}
-        if self.path.stat().st_size > MAX_BYTES:
-            raise ValueError('记忆超过 256 KiB；请先导出并整理，未截断内容。')
-        doc = json.loads(self.path.read_text())
+        with os.fdopen(fd, 'r') as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+                raise ValueError('记忆必须是至多 256 KiB 的普通文件；原文件保留。')
+            raw = source.read(MAX_BYTES+1)
+            if len(raw.encode()) > MAX_BYTES:
+                raise ValueError('记忆超过 256 KiB；原文件保留。')
+            doc = json.loads(raw)
         if doc.get('schema') != 1 or not isinstance(doc.get('entries'), dict):
             raise ValueError('记忆格式无效，未覆盖原文件。')
         for key, entry in doc['entries'].items():
@@ -94,7 +107,8 @@ class MemoryStore:
     @contextmanager
     def locked(self):
         self.paths(create=True)
-        fd = os.open(self.path.with_suffix('.lock'), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fd = os.open(self.filename('MEMORY.lock'), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600,
+                     dir_fd=self.parent_fd)
         with os.fdopen(fd, 'w') as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             yield
@@ -103,16 +117,19 @@ class MemoryStore:
         raw = json.dumps(doc, ensure_ascii=False, indent=2) + '\n'
         if len(raw.encode()) > MAX_BYTES:
             raise ValueError('记忆将超过 256 KiB；请先导出并整理，原文件保留。')
-        fd, temporary = tempfile.mkstemp(prefix='.ca-memory-', dir=self.path.parent)
+        temporary = self.filename('.ca-memory-' + uuid.uuid4().hex)
+        fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=self.parent_fd)
         try:
             with os.fdopen(fd, 'w') as output:
                 output.write(raw)
                 output.flush()
                 os.fsync(output.fileno())
-            os.replace(temporary, self.path)
+            os.replace(temporary, self.filename(self.path.name), src_dir_fd=self.parent_fd, dst_dir_fd=self.parent_fd)
         finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+            try:
+                os.unlink(temporary, dir_fd=self.parent_fd)
+            except FileNotFoundError:
+                pass
 
     def add(self, *, title, kind, trigger, action, verification, evidence, tags=(), state='candidate'):
         entry = {'id': 'mem_' + uuid.uuid4().hex[:12], 'version': 1, 'created': now(), 'updated': now(),

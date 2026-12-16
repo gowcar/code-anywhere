@@ -30,12 +30,15 @@ class NodeConnection:
         project = config["project_id"]
         value = grant(config, project)
         capability = {"shell.start": "shell.run", "job.status": "node.info", "job.cancel": "node.info"}.get(method, method)
+        capability = {'memory.read': 'fs.read', 'memory.write': 'fs.write'}.get(method, capability)
         require(value, capability)
+        if method in {'memory.read', 'memory.write'}:
+            scoped_path(value, params['root'].rstrip('/') + '/recon/wiki/MEMORY.json')
         if method in {"fs.read", "fs.write"}:
             scoped_path(value, params["path"])
         if method in {"shell.start", "usb.inspect"}:
             scoped_path(value, params.get("cwd", value["roots"][0]))
-        if method in {'fs.write', 'shell.start', 'job.cancel', 'usb.inspect'}:
+        if method in {'fs.write', 'shell.start', 'job.cancel', 'usb.inspect', 'memory.write'}:
             # Fail a known outage before dispatching any side effect. A later
             # disconnect still has an uncertain outcome and is never replayed.
             await self.call('node.info')
@@ -69,7 +72,7 @@ class NodeConnection:
                 await self.close()
                 # Never retry automatically: a write or command may already have reached the node.
                 raise NodeUnavailable(config.get('node_id', 'unknown'), uncertain=sent and method in
-                    {'fs.write', 'shell.start', 'job.cancel', 'usb.inspect'}) from None
+                    {'fs.write', 'shell.start', 'job.cancel', 'usb.inspect', 'memory.write'}) from None
 
 
 def build_mcp(connection):

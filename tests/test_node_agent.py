@@ -95,6 +95,36 @@ class NodeTests(unittest.IsolatedAsyncioTestCase):
             await self.call("fs.write", {"path": str(self.project / "escape"), "content": "stolen"})
         self.assertEqual(outside.read_text(), "private")
 
+    async def test_project_memory_lifecycle_uses_existing_file_grants_and_rejects_other_roots(self):
+        (self.project/'recon/wiki').mkdir(parents=True)
+        base={'root':str(self.project)}
+        record=dict(title='先验收用户任务',kind='lesson',trigger='节点管理',action='独立验证完整使用流程。',
+                    verification='新增维护移除失败恢复',evidence=['节点验收记录'])
+        entry=await self.call('memory.write',{**base,'action':'add','arguments':record})
+        self.assertEqual(entry['state'],'candidate')
+        self.assertIn('project-memory-v1',(await self.call('node.info'))['features'])
+        self.assertEqual(await self.call('memory.read',{**base,'action':'search','arguments':{'query':'节点'}}),[])
+        await self.call('memory.write',{**base,'action':'revise','arguments':{'memory_id':entry['id'],
+            'version':1,'reason':'独立真实SSH验收通过','state':'active'}})
+        rows=await self.call('memory.read',{**base,'action':'search','arguments':{'query':'节点'}})
+        self.assertEqual(rows[0]['id'],entry['id'])
+        self.assertTrue((self.project/'recon/wiki/MEMORY.json').is_file())
+        with self.assertRaises(PermissionError):
+            await self.call('memory.read',{**base,'action':'add','arguments':record})
+        with self.assertRaises(PermissionError):
+            await self.call('memory.read',{'root':str(self.root),'action':'search'})
+        self.value['capabilities'].remove('fs.write');self.save()
+        with self.assertRaises(PermissionError):
+            await self.call('memory.write',{**base,'action':'add','arguments':record})
+        self.assertEqual(len(await self.call('memory.read',{**base,'action':'search'})),1)
+
+    async def test_memory_symlink_parent_is_rejected_before_writing(self):
+        outside=self.root/'other-project';(outside/'wiki').mkdir(parents=True)
+        (self.project/'recon').symlink_to(outside,target_is_directory=True)
+        with self.assertRaises((PermissionError,OSError)):
+            await self.call('memory.write',{'root':str(self.project),'action':'add','arguments':{}})
+        self.assertFalse((outside/'wiki/MEMORY.json').exists())
+
     async def test_nonregular_files_and_size_limits(self):
         fifo = self.project / "pipe"
         os.mkfifo(fifo)

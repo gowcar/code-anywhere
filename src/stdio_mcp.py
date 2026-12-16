@@ -16,6 +16,9 @@ PROTOCOL_VERSION = "2025-06-18"
 
 def _schema(annotation) -> dict:
     origin = typing.get_origin(annotation)
+    if annotation is list or origin is list:
+        args = typing.get_args(annotation)
+        return {'type':'array', 'items':_schema(args[0]) if args else {}}
     if origin in (typing.Union, types.UnionType):
         args = [a for a in typing.get_args(annotation) if a is not type(None)]
         return _schema(args[0]) if len(args) == 1 else {}

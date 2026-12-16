@@ -54,7 +54,8 @@ class Provisioner:
     def bundle(self):
         root = Path(__file__).resolve().parents[2]
         files = {'src/__init__.py': ''}
-        for path in [root / 'src/stdio_mcp.py', *sorted((root / 'src/node_agent').glob('*.py'))]:
+        for path in [root / 'src/stdio_mcp.py', root / 'src/project_memory.py',
+                     *sorted((root / 'src/node_agent').glob('*.py'))]:
             files[str(path.relative_to(root))] = path.read_text()
         digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:24]
         return digest, {name: {'data': value, 'sha256': hashlib.sha256(value.encode()).hexdigest()}
