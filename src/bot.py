@@ -1872,6 +1872,11 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
     other_logs = backends.claude_transcript_offsets(cwd) if backends.get_backend(cwd) == "claude" else None
     if backends.get_backend(cwd) == "codex" and codex_start_offsets is None:
         codex_start_offsets = backends.codex_transcript_offsets()
+    if claude_start_offsets is not None or codex_first_turn:
+        from src.api_server import expect_pane_watcher
+        expect_pane_watcher(target_pane, cwd,
+                            claude_start_offsets if claude_start_offsets is not None else codex_start_offsets,
+                            input_text=text)
     await _inject_tmux(target_pane, text)
     if receipt_from:  # 后台确认会话真的收到了这条消息，丢了就提醒（不阻塞后续投递）
         asyncio.create_task(_confirm_delivery(message, target_pane, cwd, text, *receipt_from,
@@ -1886,12 +1891,12 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
         from src.api_server import register_pane_watcher
         if not await register_pane_watcher(target_pane, cwd, start_offsets=claude_start_offsets):
             stop_typing(session_key)
-            await message.reply_text("⚠️ 已投递，但尚未找到 Claude 会话日志，回复可能不会转发；请检查终端。")
+            await message.reply_text("消息已提交到终端，回复通道正在自动接续；请勿重复发送。")
     if codex_first_turn:
         # Consume only bytes added since input; old resumed history must never replay.
         if not await register_pane_watcher(target_pane, cwd, start_offsets=codex_start_offsets):
             stop_typing(session_key)
-            await message.reply_text("⚠️ 已投递，但 Codex 尚未生成日志；请检查终端的启动提示。")
+            await message.reply_text("消息已提交到终端，回复通道正在自动接续；请勿重复发送。")
 
 
 # ============ 构建 App ============

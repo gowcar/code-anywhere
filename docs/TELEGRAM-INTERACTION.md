@@ -54,6 +54,26 @@ two copies and then one disappears. True token streaming needs a delta-producing
 OpenCode's adapter must consume real public text deltas from SSE from the outset
 and use this same presentation layer.
 
+## CLI transcript attachment and restart recovery
+
+Before injecting into a CLI without a bound transcript, persist the current log
+byte positions in `.watcher-recovery.json` under that Worker's state directory.
+Automatic Codex rotation uses the same journal before injecting its continuation.
+Later inputs retain the earliest pending snapshot: an existing file starts at its
+recorded byte position, and a newly created file starts at zero.
+
+The Worker retries attachment every two seconds and after restart, resolving the
+current live pane and checking the Topic and backend still match. Recovery only
+attaches a watcher; it never resends a prompt. Registration and Claude SessionStart
+persist the initial forwarding cursor before starting the watcher and clearing
+the pending entry. A failed cursor write retains the entry for retry.
+
+Only hashes of expected Telegram inputs are stored alongside the recovery state;
+their transcript byte positions suppress duplicate user echoes after restart.
+Processed forwarding cursors retain the existing six-hour / 1 MiB resume limits.
+Delivery is not transactional with Telegram: a crash after Telegram accepts a
+message but before the processed cursor is saved can still cause a duplicate.
+
 ## Verification
 
 Verify Thinking, growing drafts, native Stop, final persistence without duplicates,

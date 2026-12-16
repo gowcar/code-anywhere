@@ -111,6 +111,9 @@ async def on_turn_end(session_id: str, cwd: str, topic_id: int | None, pane: str
         await asyncio.sleep(4)   # 等新会话就绪（Claude 的 SessionStart 会注入外脑摘要）
         new_pane = await bot._find_pane_for_project(cwd) or pane
         async with bot._project_locks.setdefault(cwd, asyncio.Lock()):
+            if codex_offsets is not None:
+                from src.api_server import expect_pane_watcher
+                expect_pane_watcher(new_pane, cwd, codex_offsets, input_text=CONTINUE_TEXT)
             await bot._inject_tmux(new_pane, CONTINUE_TEXT)
             if codex_offsets is not None:
                 from src.api_server import register_pane_watcher

@@ -470,6 +470,10 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         order = []
         def snapshot():
             order.append('snapshot'); return {'/old-rollout': 1234}
+        def expect(pane, cwd, offsets, input_text):
+            order.append('persist')
+            self.assertEqual(offsets, {'/old-rollout': 1234})
+            self.assertEqual(input_text, 'new input')
         async def inject(*args): order.append('inject')
         with patch.object(bot, 'auth_check', return_value=True), \
              patch.object(bot.config, 'CHAT_ID', 34), \
@@ -481,9 +485,10 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
              patch.object(bot, 'start_typing'), \
              patch.object(api_server, 'mark_tg_input'), \
              patch.object(api_server, 'mark_tg_reply_target'), \
+             patch.object(api_server, 'expect_pane_watcher', side_effect=expect), \
              patch.object(api_server, 'register_pane_watcher', AsyncMock(return_value=True)) as register:
             await bot._handle_message(update, SimpleNamespace(bot=object()))
-        self.assertEqual(order, ['snapshot', 'inject'])
+        self.assertEqual(order, ['snapshot', 'persist', 'inject'])
         register.assert_awaited_once_with('%33', cwd, start_offsets={'/old-rollout': 1234})
 
     async def test_stale_claude_hook_ignored_after_switch(self):

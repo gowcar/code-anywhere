@@ -56,6 +56,8 @@ logs/*.json
 # Watcher resume positions
 .watch-offsets.json
 .watch-offsets.tmp
+.watcher-recovery.json
+.watcher-recovery.tmp
 
 # /model per-project preferences
 .model-prefs.json

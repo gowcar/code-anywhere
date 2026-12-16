@@ -74,6 +74,10 @@ class RotationTests(unittest.IsolatedAsyncioTestCase):
             return True, '/new'
         async def inject(*args):
             order.append('continue')
+        def expect(pane, cwd, anchor, input_text):
+            order.append('persist')
+            self.assertEqual(anchor, offsets)
+            self.assertEqual(input_text, rotation.CONTINUE_TEXT)
         async def register(*args, **kwargs):
             order.append('watch')
             self.assertEqual(kwargs['start_offsets'], offsets)
@@ -83,9 +87,10 @@ class RotationTests(unittest.IsolatedAsyncioTestCase):
              patch.object(bot.backends, 'codex_transcript_offsets', side_effect=snapshot), \
              patch.object(bot, 'clear_session', side_effect=clear), \
              patch.object(bot, '_inject_tmux', side_effect=inject), \
+             patch.object(api_server, 'expect_pane_watcher', side_effect=expect), \
              patch.object(api_server, 'register_pane_watcher', side_effect=register) as watch:
             await self.turn_end()
-        self.assertEqual(order, ['snapshot', 'clear', 'continue', 'watch'])
+        self.assertEqual(order, ['snapshot', 'clear', 'persist', 'continue', 'watch'])
         watch.assert_awaited_once_with('%9', '/w', start_offsets=offsets)
 
     async def test_handoff_not_done_retries_once_then_waits_for_next_compaction(self):

@@ -18,6 +18,7 @@ Web client 总线（web admin 接入用）：
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -445,20 +446,36 @@ async def _claude_identity(pane_id: str, cwd: str) -> dict | None:
     return info
 
 
+def expect_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str, int],
+                        input_text: str | None = None) -> None:
+    """Persist before Enter; registration/recovery must not advance this anchor."""
+    from src import watcher_recovery
+    topic_id = projects.get_topic(cwd)
+    if topic_id:
+        digest = watcher_recovery.input_hash(unwrap_pasted(input_text)) if input_text else None
+        watcher_recovery.expect(cwd, backends.get_backend(cwd), pane_id, topic_id, start_offsets, digest)
+
+
 async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str, int] | None = None,
-                                resume_saved: bool = False) -> bool:
+                                resume_saved: bool = False, *, _attempts: int = 10) -> bool:
     if not _bot or not config.CHAT_ID:
         return False
     topic_id = projects.get_topic(cwd)
     if not topic_id:
         return False
     backend = backends.get_backend(cwd)
+    from src import watcher_recovery
+    if start_offsets is not None:
+        expect_pane_watcher(pane_id, cwd, start_offsets)
+    pending = watcher_recovery.get(cwd, backend, topic_id)
+    if pending:
+        start_offsets = pending['offsets']
     if not await backends.pane_processes(pane_id, backend):
         return False
     latest = None
     sid = None
     claude_info = None
-    for _ in range(10):
+    for attempt in range(_attempts):
         if backend == "codex":
             found = await backends.codex_transcript(pane_id, cwd)
             if found:
@@ -478,7 +495,8 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
                 sid = latest.stem
         if latest:
             break
-        await asyncio.sleep(0.5)
+        if attempt + 1 < _attempts:
+            await asyncio.sleep(0.5)
     if not latest or not sid:
         log.warning("[register_pane] no %s transcript: %s pane=%s", backend, cwd, pane_id)
         return False
@@ -488,6 +506,8 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
     existing = _watchers.get(sid)
     if sid in terminal_sessions and existing and not existing.done():
         terminal_sessions[sid]["tmux_pane"] = pane_id
+        if pending:
+            watcher_recovery.complete(cwd, pending['id'])
         return True
     model = ""
     permission_mode = None
@@ -522,13 +542,7 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
         old.cancel()
     # Establish byte offset NOW, before callers can inject the first message.
     file_size = latest.stat().st_size if latest.exists() else 0
-    start_pos = file_size if start_offsets is None else min(
-        start_offsets.get(str(latest.resolve()), 0), file_size)
-    if resume_saved and start_offsets is None:
-        saved = saved_watch_offset(str(latest), file_size)
-        if saved is not None and saved < file_size:
-            log.info("[register_pane] 从上次转发位置补发 %s 字节 sid=%s", file_size - saved, sid)
-            start_pos = saved
+    start_pos = _prepare_watch_offset(latest, file_size, start_offsets, resume_saved, pending)
     recovered_question_ids = set()
     if backend == "codex" and start_pos == file_size:
         recovered_question_ids = await _recover_codex_async_menus(
@@ -538,6 +552,8 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
         watch_kwargs["suppressed_async_question_ids"] = recovered_question_ids
     _watchers[sid] = asyncio.create_task(_watch_transcript(
         sid, str(latest), topic_id, config.CHAT_ID, **watch_kwargs))
+    if pending:
+        watcher_recovery.complete(cwd, pending['id'])
     log.info("[register_pane] %s %s pane=%s sid=%s topic=%s offset=%s", backend, Path(cwd).name, pane_id, sid, topic_id, start_pos)
     return True
 
@@ -605,10 +621,16 @@ async def handle_session_start(request: web.Request) -> web.Response:
             old_task.cancel()
         # 起点在登记时就定下：等 watcher 首次运行再取文件大小，会跳过这期间写入的首条回复
         path = Path(transcript_path)
+        from src import watcher_recovery
+        pending = watcher_recovery.get(cwd, 'claude', topic_id)
+        start_pos = _prepare_watch_offset(path, path.stat().st_size if path.exists() else 0,
+                                         pending=pending)
         _watchers[session_id] = asyncio.create_task(
             _watch_transcript(session_id, transcript_path, topic_id, config.CHAT_ID,
-                              start_pos=path.stat().st_size if path.exists() else 0)
+                              start_pos=start_pos)
         )
+        if pending:
+            watcher_recovery.complete(cwd, pending['id'])
 
     return web.json_response({"ok": True})
 
@@ -633,30 +655,86 @@ def _offsets() -> dict[str, list]:
     return _watch_offsets
 
 
-def save_watch_offset(path: str, pos: int) -> None:
+def save_watch_offset(path: str, pos: int, *, strict: bool = False, metadata: dict | None = None) -> None:
     offsets = _offsets()
-    offsets[str(Path(path).resolve())] = [pos, time.time()]
+    key = str(Path(path).resolve())
+    prior = offsets.get(key, [])
+    meta = metadata if metadata is not None else (prior[2] if len(prior) > 2 else None)
+    entry = [pos, time.time(), meta] if meta else [pos, time.time()]
     tmp = WATCH_OFFSETS_FILE.with_suffix(".tmp")
     try:
-        tmp.write_text(json.dumps(offsets))
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as stream:
+            json.dump({**offsets, key: entry}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
         tmp.replace(WATCH_OFFSETS_FILE)
+        offsets[key] = entry
     except OSError:
         log.warning("[watcher] 保存转发位置失败", exc_info=True)
+        if strict:
+            raise
 
 
 def saved_watch_offset(path: str, file_size: int) -> int | None:
     entry = _offsets().get(str(Path(path).resolve()))
     if not entry:
         return None
-    pos, saved_at = entry
+    pos, saved_at = entry[:2]
     if pos > file_size or time.time() - saved_at > WATCH_RESUME_MAX_AGE \
             or file_size - pos > WATCH_RESUME_MAX_BACKLOG:
         return None
     return pos
 
 
+def _prepare_watch_offset(path: Path, file_size: int, start_offsets: dict | None = None,
+                          resume_saved: bool = False, pending: dict | None = None) -> int:
+    if pending:
+        start_offsets = pending['offsets']
+    start_pos = file_size if start_offsets is None else min(
+        start_offsets.get(str(path.resolve()), 0), file_size)
+    saved = saved_watch_offset(str(path), file_size)
+    if pending and saved is not None:
+        start_pos = max(start_pos, saved)
+    elif resume_saved and start_offsets is None and saved is not None:
+        start_pos = saved
+    metadata = None
+    if pending:
+        prior = _offsets().get(str(path.resolve()), [])
+        metadata = dict(prior[2]) if len(prior) > 2 else {}
+        if metadata.get('recovery_id') != pending['id']:
+            receipts = list(metadata.get('input_receipts', []))
+            receipts.extend({'hash': digest, 'end': None} for digest in pending.get('input_hashes', []))
+            metadata.update(recovery_id=pending['id'], input_receipts=receipts)
+    # Persist before task creation / intent removal, including the SessionStart hook.
+    save_watch_offset(str(path), start_pos, strict=bool(pending), metadata=metadata)
+    return start_pos
+
+
+def _consume_recovered_input(path: str, text: str, event_end: int) -> bool:
+    """Suppress only the recorded TG input occurrence, also after a crash replay."""
+    from src.watcher_recovery import input_hash
+    entry = _offsets().get(str(Path(path).resolve()), [])
+    metadata = entry[2] if len(entry) > 2 else {}
+    digest = input_hash(text)
+    records = metadata.get('input_receipts', [])
+    if any(r['hash'] == digest and r['end'] == event_end for r in records):
+        return True
+    for record in records:
+        if record['hash'] == digest and record['end'] is None:
+            record['end'] = event_end
+            save_watch_offset(path, entry[0], metadata=metadata)
+            return True
+    return False
+
+
 async def stop_watchers() -> None:
     """停服务时先停监听，再关 TG 连接：避免“处理了却发送失败”的消息被当成已转发。"""
+    global _binding_recovery_task
+    if _binding_recovery_task:
+        _binding_recovery_task.cancel()
+        await asyncio.gather(_binding_recovery_task, return_exceptions=True)
+        _binding_recovery_task = None
     tasks = list(_watchers.values())
     for task in tasks:
         task.cancel()
@@ -784,10 +862,11 @@ async def _watch_transcript(session_id: str, path: str, topic_id: int, chat_id: 
             end = new_bytes.rfind(b"\n")
             if end < 0:
                 continue
+            event_end = last_pos
             last_pos += end + 1
-            new_data = new_bytes[:end + 1].decode("utf-8", errors="replace")
-
-            for line in new_data.splitlines():
+            for raw_line in new_bytes[:end + 1].splitlines(keepends=True):
+                event_end += len(raw_line)
+                line = raw_line.decode('utf-8', errors='replace')
                 if not line.strip():
                     continue
                 try:
@@ -969,7 +1048,9 @@ async def _watch_transcript(session_id: str, path: str, topic_id: int, chat_id: 
                             _is_human = isinstance(_origin, dict) and _origin.get("kind") == "human"
                             # 来源是 TG → TG 端已有用户气泡，skip 避免重复
                             # 来源是 web/终端真人 → 在 TG 永久显示 👤，保证 3 端历史一致
-                            if _is_human and not _consume_tg_input(topic_id, text):
+                            from_tg = _consume_tg_input(topic_id, text)
+                            recovered_tg = _consume_recovered_input(path, text, event_end)
+                            if _is_human and not from_tg and not recovered_tg:
                                 liveness.note_activity(topic_id)
                                 try:
                                     for chunk in split_user_message(text):
@@ -1435,6 +1516,37 @@ async def start_api_server():
 
     # 扫描已经在运行的终端 Claude 会话，补建 watcher
     await _recover_active_sessions()
+    global _binding_recovery_task
+    _binding_recovery_task = asyncio.create_task(_retry_watcher_bindings(), name='ca:watcher-recovery')
+
+
+_binding_recovery_task: asyncio.Task | None = None
+
+
+async def retry_watcher_bindings_once() -> None:
+    from src import watcher_recovery
+    from src.bot import _find_pane_for_project, _project_locks
+    for cwd, entry in watcher_recovery.pending().items():
+        if projects.get_topic(cwd) != entry['topic_id'] or backends.get_backend(cwd) != entry['backend']:
+            continue  # never route a pending reply into a reassigned Topic/backend
+        async with _project_locks.setdefault(cwd, asyncio.Lock()):
+            try:
+                pane = await _find_pane_for_project(cwd)
+                if pane:
+                    await register_pane_watcher(pane, cwd, resume_saved=True, _attempts=1)
+            except Exception:
+                log.warning('[watcher-recovery] attachment deferred cwd=%s', cwd, exc_info=True)
+
+
+async def _retry_watcher_bindings() -> None:
+    while True:
+        try:
+            await retry_watcher_bindings_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception('[watcher-recovery] retry failed; durable requests retained')
+        await asyncio.sleep(2)
 
 
 async def _recover_active_sessions():
