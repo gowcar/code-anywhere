@@ -99,7 +99,9 @@ class MemoryStore:
         if doc.get('schema') != 1 or not isinstance(doc.get('entries'), dict):
             raise ValueError('记忆格式无效，未覆盖原文件。')
         for key, entry in doc['entries'].items():
-            if not ENTRY_ID.fullmatch(key) or key != entry.get('id'):
+            if (not isinstance(entry, dict) or not ENTRY_ID.fullmatch(key) or key != entry.get('id')
+                    or type(entry.get('version')) is not int or entry['version'] < 1
+                    or not isinstance(entry.get('history'), list)):
                 raise ValueError('记忆标识无效。')
             validate_entry(entry)
         return doc

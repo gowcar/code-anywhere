@@ -158,6 +158,12 @@ class ProjectWizard:
         self.node_wizard = NodeWizard(self.state, self.nodes, allowed_users=self.allowed_users,
                                       guardian_topic=self.guardian_topic, projects=self)
         self.node_wizard.install(app)
+        from .memory import MemoryProjects, MemoryUI
+        from src import config
+        MemoryUI(self.state, MemoryProjects(self.config_path,
+            directories=(config.GUARDIAN_WORKSPACE, config.PROJECT_ROOT),
+            bindings=(config.PROJECT_ROOT/'.bindings.json',)),
+            allowed_users=self.allowed_users,guardian_topic=self.guardian_topic).install(app)
 
     def launch(self, bot, job, message=None):
         task = self.tasks.get(job['id'])
@@ -419,6 +425,8 @@ class ProjectWizard:
             '项目已初始化，等待用户描述目标。尚未开始实现工作。\n\n## 已完成\n项目目录和外脑已创建。\n\n'
             '## 待用户回复\n项目目标和约束。\n\n## 下一步\n等待用户需求，确认目标后开始。\n')
         (temporary / 'recon/decisions/archive.md').write_text('# 已归档决策\n')
+        from src.memory_mcp import attach
+        attach(temporary, project=path)
         rename_new_directory(temporary, path)
         return str(path)
 
@@ -458,11 +466,14 @@ This server directory contains connection instructions only.
         data = json.loads(path.read_text())
         data['permissions'] = [
             {'action': attached['mcp_name'] + '_*', 'resource': '*', 'effect': 'allow'},
+            {'action': 'project_memory_*', 'resource': '*', 'effect': 'allow'},
             *({'action': action, 'resource': '*', 'effect': 'deny'} for action in
               ['shell', 'execute', 'read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'subagent']),
         ]
         path.write_text(json.dumps(data, indent=2) + '\n')
         path.chmod(0o600)
+        from src.memory_mcp import attach as attach_memory
+        attach_memory(temporary, brain=remote['brain'])
         rename_new_directory(temporary, target)
         return str(target), data['permissions']
 

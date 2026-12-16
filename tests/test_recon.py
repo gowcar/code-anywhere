@@ -72,7 +72,7 @@ class ReconRootTests(unittest.TestCase):
 
     def test_large_progress_keeps_memory_recall_and_actual_utf8_budget(self):
         recon.ensure_skeleton(str(self.root))
-        (self.root/'recon/PROGRESS.md').write_text('## 📍 当前位置\n节点管理。'*500)
+        (self.root/'recon/PROGRESS.md').write_text('## 📍 当前位置\n'+'节点管理。'*500)
         store = MemoryStore(self.root)
         entry = store.add(title='用户交付约束', kind='constraint', trigger='交付', action='必须区分已上线与待真人验证。',
             verification='验收记录', evidence=['用户2026-12-17要求'], state='active')

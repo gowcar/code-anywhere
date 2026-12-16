@@ -16,6 +16,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, BotComm
 from telegram.constants import ChatAction
 from telegram.ext import (
     Application,
+    ApplicationHandlerStop,
     MessageHandler,
     CommandHandler,
     CallbackQueryHandler,
@@ -2165,6 +2166,7 @@ def create_app(
             BotCommand("clear", "清空当前会话上下文（外脑会接续进度）"),
             BotCommand("new", "新建项目：Guardian 支持 /new 交互向导"),
             BotCommand("nodes", "Guardian：注册、配置和检查远程节点"),
+            BotCommand("memory", "Guardian：检索、纠正和管理项目记忆"),
             BotCommand("projects", "项目列表"),
             BotCommand("sessions", "历史会话"),
             BotCommand("status", "活跃会话"),
@@ -2199,6 +2201,14 @@ def create_app(
             from src import browser_pool
             asyncio.create_task(browser_pool.monitor())
     app.post_init = post_init
+
+    if role == 'runtime':
+        async def memory_in_guardian(update, context):
+            if not update.effective_user or not auth_check(update.effective_user.id):
+                return
+            await update.effective_message.reply_text('项目记忆在 Guardian 管理，请进入 Guardian Topic 后发送 /memory。')
+            raise ApplicationHandlerStop
+        app.add_handler(CommandHandler('memory', memory_in_guardian), group=-5)
 
     app.add_handler(CommandHandler("model", cmd_model))
     app.add_handler(CommandHandler("permissions", cmd_permissions))
