@@ -39,14 +39,16 @@ the current session. Neither handoff nor restart grants additional permissions.
 
 ## Guardian project creation
 
-In the Guardian Topic, send `/new`, enter a project name, and press **创建项目**.
-`/new project-name` also opens the confirmation. The default root is
-`Path.home() / 'workspace'`; directory names may contain Unicode letters, numbers,
+In the Guardian Topic, send `/new`, choose the server or a registered Node,
+enter a project name, and press **创建项目**. Register Nodes with `/nodes`.
+`/new project-name` also opens the confirmation. The default server root is
+`Path.home() / 'workspace'`; remote projects use the Node's confirmed workspace; directory names may contain Unicode letters, numbers,
 spaces, dots, underscores and hyphens, but no path separators. Existing directories
 are never overwritten or adopted by this command.
 
-The background wizard creates the directory atomically, initializes AGENTS and
-recon, verifies a native session/model, registers the Thread, creates its Telegram
+The background wizard creates the directory atomically on the selected host,
+initializes AGENTS and recon there, verifies a native session/model, registers
+the Thread, creates its Telegram
 Topic and binds it to the Runtime. It returns an **打开 WebUI** button. Guardian
 continues processing other messages during this work. Durable step receipts let
 retries and worker restarts reuse the same directory/session/Thread/Topic.
