@@ -12,3 +12,15 @@
 代码`62bf68e`，main/origin已推送；40项专项与496项全量测试通过。回归覆盖状态卡出现后停占位且不重建、真实正文预览不受影响、并行工具完成后仍显示剩余工具。
 
 16:38 SGT重启Runtime/Guardian，health10+1恢复，OpenCode3个实际Thread重连；全部tmux pane/PID、Gateway和原生OpenCode PID保持。SeaTalk原任务日志继续更新。私有部署证据`~/.local/state/code-anywhere/status-card-rollout-20261216/result.json`。
+
+# 压缩事件误发为蓝色人像（2026-12-16）
+
+用户16:50上传的截图拍摄于13:10，Topic为“验收归档 · Thread 自动轮换”，14条消息含00:38的FACT_f3d403997283ecc3、ACCEPT_STEP_1/2、ACCEPT_AFTER，以及00:39离线排队提示和RESTART_INPUT_PRESERVED。
+
+这些是Guardian此前做轮换记忆继承、投递和主动断线恢复验收的消息，不是用户操作指令。核对production-result.json的Topic28891与cleanup-result.json，正是15:59清理且deleteForumTopic=true的测试Topic；截图不说明清理后又在测试。底部离线提示来自那次故意断线，当前原生info在线2.5.1。
+
+大蓝人像是实际展示bug：Bridge.event的session.inbox.delivered分支没检查原生记录类型，把无text的compaction记录拼成“👤 ”发送，TG客户端把单独emoji放大。原生消息与TG delivered回执交叉核对，19459/19461/19466/19469均对应type=compaction、text长度0。
+
+修复e8d70d9：统一echo_user，实时/重连同步仅回显有正文的真实user记录；compaction、其他控制记录、空白user、内部交接和TG自己输入不回显。真实Web/TUI用户文字和投递幂等保留。回归模拟先收实时compaction/空记录再重连，确保不产生头像且真实文字只送一次。
+
+24项专项、497项全量通过，代码已推送并重启Runtime上线。health10+1，原生OpenCode/Gateway/Guardian及全部tmux pane/PID不变；本轮未向正式Topic投测试文本。私有部署证据`~/.local/state/code-anywhere/compaction-echo-rollout-20261216/result.json`。原测试Topic已删除，未重新创建。
