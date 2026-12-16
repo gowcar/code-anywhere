@@ -182,7 +182,7 @@ class ProjectWizard:
                              if job['state'] == 'topic_unknown' else '可点击继续创建重试。')
                     markup = None if job['state'] == 'topic_unknown' else self.keyboard(job, ('继续创建', 'create'))
             if message:
-                await message.reply_text(text, reply_markup=markup)
+                await self.reply(message, text, reply_markup=markup)
             else:
                 await bot.send_message(chat_id=job['chat_id'], message_thread_id=job['topic_id'],
                                        text=text, reply_markup=markup)
@@ -199,6 +199,11 @@ class ProjectWizard:
         value['workspace_root'] = str(Path(value.get('workspace_root', str(Path.home() / 'workspace'))).expanduser().resolve())
         return value
 
+    async def reply(self, message, text, **kwargs):
+        # Private-chat Topics do not consistently carry forum flags. Route
+        # explicitly instead of relying on reply_text's forum-only defaults.
+        return await message.reply_text(text, message_thread_id=self.guardian_topic, **kwargs)
+
     @staticmethod
     def keyboard(job, *buttons):
         return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"newp:{job['id']}:{action}")]
@@ -210,7 +215,7 @@ class ProjectWizard:
         m = update.effective_message
         job = self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id)
         if job and job['data'].get('kind') == 'node':
-            await m.reply_text('正在注册节点，请用 /nodes 继续，或 /cancel 取消后再新建项目。')
+            await self.reply(m, '正在注册节点，请用 /nodes 继续，或 /cancel 取消后再新建项目。')
             raise ApplicationHandlerStop
         if not job:
             job = self.state.create(m.chat_id, m.message_thread_id, update.effective_user.id, state='location')
@@ -233,28 +238,28 @@ class ProjectWizard:
             buttons.extend((n['name'], 'n_' + key) for key, nid in choices.items()
                            for n in nodes if n['id'] == nid)
             buttons.append(('取消', 'cancel'))
-            await message.reply_text('新建项目：请选择创建位置。\n远程节点可在 /nodes 注册和检查。',
+            await self.reply(message, '新建项目：请选择创建位置。\n远程节点可在 /nodes 注册和检查。',
                                      reply_markup=self.keyboard(job, *buttons))
         elif job['state'] == 'name':
             root = self.config()['workspace_root']
             node = self.nodes.registry.get(job['data']['node_id']) if job['data'].get('node_id') else None
             where = node['name'] + ' · ' + node['workspace_root'] if node else root
-            await message.reply_text(f'新建项目\n位置：{where}\n\n请输入项目名称，目录会自动创建。',
+            await self.reply(message, f'新建项目\n位置：{where}\n\n请输入项目名称，目录会自动创建。',
                                      reply_markup=self.keyboard(job, ('取消', 'cancel')))
         elif job['state'] == 'confirm':
             root = self.config()['workspace_root']
             node = self.nodes.registry.get(job['data']['node_id']) if job['data'].get('node_id') else None
             where = node['name'] + ' · ' + str(Path(node['workspace_root']) / job['data']['name']) if node else str(Path(root) / job['data']['name'])
             permissions = ('\n将仅授权该项目目录的文件读写' + ('和受限命令。' if node['shell_sandbox'] else '；此节点未启用受限命令。')) if node else ''
-            await message.reply_text(f"项目：{job['data']['name']}\n位置：{where}{permissions}\n\n"
+            await self.reply(message, f"项目：{job['data']['name']}\n位置：{where}{permissions}\n\n"
                 '将初始化外脑、创建会话和长期 Thread，并建立项目 TG Topic。',
                 reply_markup=self.keyboard(job, ('创建项目', 'create'), ('修改名称', 'rename'), ('取消', 'cancel')))
         elif job['state'] == 'topic_unknown':
-            await message.reply_text('项目和会话已就绪，但 Telegram 创建 Topic 的结果尚未确认。为避免重复 Topic，已停止重复创建；项目数据保留。')
+            await self.reply(message, '项目和会话已就绪，但 Telegram 创建 Topic 的结果尚未确认。为避免重复 Topic，已停止重复创建；项目数据保留。')
         elif job['state'] == 'done':
-            await message.reply_text(f"项目 {job['data']['name']} 已创建，请到对应 Topic 交谈。")
+            await self.reply(message, f"项目 {job['data']['name']} 已创建，请到对应 Topic 交谈。")
         else:
-            await message.reply_text('这个项目的创建流程尚未完成，可继续重试；已完成的步骤会复用。',
+            await self.reply(message, '这个项目的创建流程尚未完成，可继续重试；已完成的步骤会复用。',
                                      reply_markup=self.keyboard(job, ('继续创建', 'create')))
 
     async def name(self, update, context):
@@ -265,7 +270,7 @@ class ProjectWizard:
         if not job or job['data'].get('kind') == 'node' or job['state'] != 'name':
             return
         if not valid_name(m.text):
-            await m.reply_text('项目名请用字母、中文或数字开头，可包含空格、短横线、下划线和点，不能包含路径分隔符。')
+            await self.reply(m, '项目名请用字母、中文或数字开头，可包含空格、短横线、下划线和点，不能包含路径分隔符。')
         else:
             job = self.state.save(job, 'confirm', name=m.text)
             await self.present(m, job)
@@ -278,9 +283,9 @@ class ProjectWizard:
         if job := self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id):
             if job['state'] in {'location', 'name', 'confirm'}:
                 self.state.save(job, 'cancelled')
-                await m.reply_text('已取消，未创建项目。')
+                await self.reply(m, '已取消，未创建项目。')
             else:
-                await m.reply_text('项目已开始创建，已有数据会保留；使用 /new 可继续查看和重试。')
+                await self.reply(m, '项目已开始创建，已有数据会保留；使用 /new 可继续查看和重试。')
             raise ApplicationHandlerStop
 
     async def callback(self, update, context):
@@ -292,10 +297,14 @@ class ProjectWizard:
         if not job or job['user_id'] != update.effective_user.id or job['chat_id'] != query.message.chat_id:
             await query.answer('这个操作不属于当前用户。')
             raise ApplicationHandlerStop
-        await query.answer()
+        try:
+            await query.answer()
+        except BadRequest as exc:
+            if 'query is too old' not in str(exc).lower() and 'query id is invalid' not in str(exc).lower():
+                raise
         running = self.tasks.get(wid)
         if running and not running.done():
-            await query.message.reply_text('项目仍在创建，完成后会通知你；已完成的步骤会保留。')
+            await self.reply(query.message, '项目仍在创建，完成后会通知你；已完成的步骤会保留。')
             raise ApplicationHandlerStop
         async with self.locks.setdefault(wid, asyncio.Lock()):
             job = self.state.get(wid)
@@ -307,7 +316,7 @@ class ProjectWizard:
             elif job['state'] == 'location' and (action == 'local' or action.startswith('n_')):
                 node_id = job['data'].get('node_choices', {}).get(action[2:]) if action != 'local' else None
                 if action != 'local' and not node_id:
-                    await query.message.reply_text('节点选择已过期，请重新发送 /new。')
+                    await self.reply(query.message, '节点选择已过期，请重新发送 /new。')
                 else:
                     job = self.state.save(job, 'confirm' if job['data'].get('name') else 'name', node_id=node_id)
                     await self.present(query.message, job)

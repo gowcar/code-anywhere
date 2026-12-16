@@ -49,6 +49,11 @@ class NodeWizard:
                 await before_close(application)
         app.post_init, app.post_shutdown = resume, close
 
+    async def reply(self, message, text, **kwargs):
+        # Private-chat Topics do not consistently carry forum flags. Route
+        # explicitly instead of relying on reply_text's forum-only defaults.
+        return await message.reply_text(text, message_thread_id=self.guardian_topic, **kwargs)
+
     @staticmethod
     def keyboard(job, *buttons):
         return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"nd:{job['id']}:{action}")]
@@ -77,14 +82,14 @@ class NodeWizard:
                 lines.append('\n尚无远程节点。请先注册一台设备，再创建远程项目。')
             buttons.extend([[InlineKeyboardButton('注册远程节点', callback_data='nd:register:new')],
                             [InlineKeyboardButton('新建项目', callback_data='nd:new:project')]])
-            await message.reply_text('\n'.join(lines), reply_markup=InlineKeyboardMarkup(buttons))
+            await self.reply(message, '\n'.join(lines), reply_markup=InlineKeyboardMarkup(buttons))
         raise ApplicationHandlerStop
 
     async def begin(self, update, node=None):
         message = update.effective_message
         active = self.state.active(message.chat_id, message.message_thread_id, update.effective_user.id)
         if active:
-            await message.reply_text('已有创建流程尚未完成，请先继续原流程，或用 /cancel 取消。')
+            await self.reply(message, '已有创建流程尚未完成，请先继续原流程，或用 /cancel 取消。')
             return
         data = {'kind': 'node'}
         if node:
@@ -100,29 +105,29 @@ class NodeWizard:
     async def present(self, message, job):
         data = job['data']
         if job['state'] == 'node_name':
-            await message.reply_text('注册远程节点\n请输入这台设备的固定名字，例如 work-mac、家里的 Mac。',
+            await self.reply(message, '注册远程节点\n请输入这台设备的固定名字，例如 work-mac、家里的 Mac。',
                                      reply_markup=self.keyboard(job, ('取消', 'cancel')))
         elif job['state'] == 'node_host':
             buttons = [('使用 ' + data['ssh_host'], 'host')] if data.get('ssh_host') else []
             buttons.append(('取消', 'cancel'))
-            await message.reply_text('请输入服务器已配置、已验证主机密钥的 SSH 连接名。\n'
+            await self.reply(message, '请输入服务器已配置、已验证主机密钥的 SSH 连接名。\n'
                 '例如 work-mac。可以使用已有反向隧道；这里不接收密码或私钥。', reply_markup=self.keyboard(job, *buttons))
         elif job['state'] == 'node_root':
             root = data.get('workspace_root') or '~/workspace'
-            await message.reply_text('请选择远程项目的默认工作区。\n默认：' + root + '\n'
+            await self.reply(message, '请选择远程项目的默认工作区。\n默认：' + root + '\n'
                 '可直接使用默认值，也可输入远程绝对目录。每个项目会再单独授权。',
                 reply_markup=self.keyboard(job, ('使用 ' + root, 'root'), ('取消', 'cancel')))
         elif job['state'] == 'node_confirm':
             permission = '项目内读写和受限命令' if data['shell_sandbox'] else '项目内文件读写；此系统未提供受限命令沙箱'
-            await message.reply_text(f"确认注册设备\n\n名字：{data['name']}\n固定 ID：{data['id']}\n"
+            await self.reply(message, f"确认注册设备\n\n名字：{data['name']}\n固定 ID：{data['id']}\n"
                 f"SSH：{data['ssh_host']}\n设备：{data['hostname']} · {data['system']}\n工作区：{data['workspace_root']}\n"
                 f"\n将安装 Node Agent 常驻服务。Guardian 可在该工作区创建新项目；每个项目单独授予{permission}。"
                 '\n保留已有项目授权。普通聊天在节点离线时仍可继续，远程文件操作会明确报错。',
                 reply_markup=self.keyboard(job, ('确认注册', 'register'), ('修改连接', 'change'), ('取消', 'cancel')))
         elif job['state'] == 'node_registering':
-            await message.reply_text('正在注册设备并验证服务；完成后会通知你，可以继续在 Guardian 交谈。')
+            await self.reply(message, '正在注册设备并验证服务；完成后会通知你，可以继续在 Guardian 交谈。')
         else:
-            await message.reply_text('正在检查 SSH 连接和设备身份；完成后会显示确认信息。')
+            await self.reply(message, '正在检查 SSH 连接和设备身份；完成后会显示确认信息。')
 
     async def text(self, update, context):
         if not self.permitted(update):
@@ -134,21 +139,21 @@ class NodeWizard:
         value = m.text.strip()
         if job['state'] == 'node_name':
             if not valid_label(m.text):
-                await m.reply_text('名字请使用1到80个可见字符，首尾不要留空格。')
+                await self.reply(m, '名字请使用1到80个可见字符，首尾不要留空格。')
                 raise ApplicationHandlerStop
             node_id = value if IDENTIFIER.fullmatch(value) else 'node_' + job['id'][:16]
             if self.provisioner.registry.get(node_id) or any(n['name'] == value for n in self.provisioner.registry.all()):
-                await m.reply_text('这个节点名字已经存在，请用 /nodes 中的配置按钮管理，或输入另一个名字。')
+                await self.reply(m, '这个节点名字已经存在，请用 /nodes 中的配置按钮管理，或输入另一个名字。')
                 raise ApplicationHandlerStop
             job = self.state.save(job, 'node_host', id=node_id, name=value)
         elif job['state'] == 'node_host':
             if not SSH_HOST.fullmatch(value):
-                await m.reply_text('请输入单个 SSH 连接名或主机名，不能包含空格、选项或命令。')
+                await self.reply(m, '请输入单个 SSH 连接名或主机名，不能包含空格、选项或命令。')
                 raise ApplicationHandlerStop
             job = self.state.save(job, 'node_root', ssh_host=value)
         else:
             if not (value.startswith('/') or value.startswith('~/')) or '\n' in value or '\x00' in value:
-                await m.reply_text('请输入远程绝对目录，或 ~/workspace 这样的用户目录路径。')
+                await self.reply(m, '请输入远程绝对目录，或 ~/workspace 这样的用户目录路径。')
                 raise ApplicationHandlerStop
             job = self.state.save(job, 'node_checking', workspace_root=value)
             self.launch(context.bot, job, m)
@@ -208,10 +213,10 @@ class NodeWizard:
         if not job or job['data'].get('kind') != 'node':
             return
         if job['state'] == 'node_registering':
-            await m.reply_text('注册已经开始，已有安装和授权会保留；用 /nodes 可查看并重试。')
+            await self.reply(m, '注册已经开始，已有安装和授权会保留；用 /nodes 可查看并重试。')
         else:
             self.state.save(job, 'cancelled')
-            await m.reply_text('已取消本次节点注册。')
+            await self.reply(m, '已取消本次节点注册。')
         raise ApplicationHandlerStop
 
     async def callback(self, update, context):
@@ -239,8 +244,11 @@ class NodeWizard:
                             info = await self.provisioner.health(node)
                             text = f"节点 {node['name']} 在线。\n设备：{info['hostname']} · {info['system']}"
                         except Exception as exc:
-                            text = str(exc) if isinstance(exc, (NodeUnavailable, NodeProvisionError)) else '节点检查失败，请核对 SSH 和 Agent 服务。'
-                        await query.message.reply_text(text)
+                            if isinstance(exc, NodeProvisionError) and exc.code == 'service':
+                                text = f"节点 {node['name']} 的 Agent 不在线或尚未注册，远程文件无法访问；Thread 仍可聊天。"
+                            else:
+                                text = str(exc) if isinstance(exc, (NodeUnavailable, NodeProvisionError)) else '节点检查失败，请核对 SSH 和 Agent 服务。'
+                        await self.reply(query.message, text)
                     task_id = 'check:' + node['id']
                     if task_id not in self.tasks or self.tasks[task_id].done():
                         self.tasks[task_id] = asyncio.create_task(check())
@@ -251,9 +259,9 @@ class NodeWizard:
                 if job and job['user_id'] == update.effective_user.id and job['chat_id'] == query.message.chat_id:
                     if action == 'cancel' and job['state'] == 'node_checking':
                         self.state.save(job, 'cancelled')
-                        await query.message.reply_text('已取消节点检查。')
+                        await self.reply(query.message, '已取消节点检查。')
                     else:
-                        await query.message.reply_text('节点操作仍在进行，完成后会通知你。')
+                        await self.reply(query.message, '节点操作仍在进行，完成后会通知你。')
                 raise ApplicationHandlerStop
             async with self.locks.setdefault(key, asyncio.Lock()):
                 job = self.state.get(key)
@@ -262,7 +270,7 @@ class NodeWizard:
                 state = job['state']
                 if action == 'cancel' and state.startswith('node_') and state != 'node_registering':
                     self.state.save(job, 'cancelled')
-                    await query.message.reply_text('已取消本次节点注册。')
+                    await self.reply(query.message, '已取消本次节点注册。')
                 elif action == 'host' and state == 'node_host' and job['data'].get('ssh_host'):
                     await self.present(query.message, self.state.save(job, 'node_root'))
                 elif action == 'change' and state == 'node_confirm':
