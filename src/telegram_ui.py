@@ -82,6 +82,12 @@ class PrivateDrafts:
         if task:
             await asyncio.gather(task, return_exceptions=True)
 
+    async def pause_placeholder(self, topic_id: int) -> None:
+        """A visible status card replaces pending text, never public deltas."""
+        draft = self.turns.get(topic_id)
+        if draft is not None and not draft.text.strip():
+            await self.pause(topic_id)
+
     async def close(self) -> None:
         tasks = [task for tid in list(self.turns) if (task := self.stop(tid))]
         if tasks:

@@ -290,6 +290,11 @@ def draft_id(topic_id: int, frame: int = 0) -> int:
     return topic_id * 1000 + frame % 1000 + 1
 
 
+def has_status_card(topic_id: int) -> bool:
+    topic = _topics.get(topic_id)
+    return bool(topic and topic.card_id and topic.state != 'idle')
+
+
 def card_text(topic: Topic, now: float, live: bool = False) -> str:
     snap = topic.snapshot
     # 草稿每 2～3 秒刷新，用自己的时钟让秒数持续走动；卡片刷新慢，用 CLI 自报的用时
@@ -311,6 +316,10 @@ def card_text(topic: Topic, now: float, live: bool = False) -> str:
         lines.append(f"{desc} · 第{step}步 · {human_elapsed(now - at)}前")
     elif snap.terminal_active:
         lines.append(f"⚡ {snap.terminal_active} 个终端命令执行中")
+    elif topic.state == 'running':
+        lines.append("⏳ 本轮尚未结束 · 暂无工具执行")
+    elif topic.state != 'idle':
+        lines.append("暂无工具执行")
     else:
         lines.append("💤 当前空闲 · 无活动")
     return "\n".join(lines)
@@ -534,6 +543,9 @@ class Monitor:
             topic.card_activity = _activity.get(topic.topic_id, 0)
             _save_cards()
         topic.card_updated = now
+        if topic.card_id and self.private_mode:
+            from src.telegram_ui import drafts
+            await drafts.pause_placeholder(topic.topic_id)
 
     async def offer_screen_menu(self, topic_id: int, delay: float = 4.0):
         """选择题没变成 TG 按钮时，把屏上的题目和选项发过去。

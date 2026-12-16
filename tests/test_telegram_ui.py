@@ -76,6 +76,32 @@ class PrivateDraftTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.presenter.begin(self.bot, -100, 7))
         self.bot.send_message_draft.assert_not_awaited()
 
+    async def test_status_card_stops_placeholder_and_prevents_its_return(self):
+        from src import bot, liveness
+        self.addCleanup(setattr, liveness, '_monitor', liveness._monitor)
+        self.presenter.begin(self.bot, 42, 7)
+        await self.until_calls(1)
+        topic = liveness.Topic(7, state='running', turn_started=1, card_id=55)
+        monitor = liveness.Monitor(SimpleNamespace(edit_message_text=AsyncMock()), 42)
+        with patch.dict(liveness._topics, {7: topic}, clear=True), \
+                patch.object(telegram_ui, 'drafts', self.presenter), \
+                patch.object(bot, '_private_thread_mode', return_value=True):
+            await monitor.update_card(topic, 20, force=True)
+            self.assertNotIn(7, self.presenter.turns)
+            count = self.bot.send_message_draft.await_count
+            bot.start_typing(self.bot, 42, 7)
+            await asyncio.sleep(0)
+            self.assertNotIn(7, self.presenter.turns)
+            self.assertEqual(self.bot.send_message_draft.await_count, count)
+
+    async def test_status_card_does_not_stop_real_public_text_preview(self):
+        self.presenter.begin(self.bot, 42, 7)
+        self.presenter.append(7, '真实回复正文')
+        await self.until_calls(1)
+        await self.presenter.pause_placeholder(7)
+        self.assertIn(7, self.presenter.turns)
+        self.assertEqual(self.bot.send_message_draft.await_args.kwargs['text'], '真实回复正文')
+
     async def test_guardian_starts_the_same_liveness_monitor_as_runtime(self):
         from src import bot, config, liveness
         monitor = SimpleNamespace(run=AsyncMock())

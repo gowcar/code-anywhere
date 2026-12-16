@@ -105,6 +105,9 @@ class MonitorTests(unittest.TestCase):
         topic = liveness.Topic(7, state="running", turn_started=1000.0, snapshot=snap)
         self.assertIn("⚡ 1 个终端命令执行中", liveness.card_text(topic, 1016.0))
         topic.snapshot = liveness.Snapshot(state="running")
+        self.assertIn("本轮尚未结束 · 暂无工具执行", liveness.card_text(topic, 1017.0))
+        self.assertNotIn("当前空闲", liveness.card_text(topic, 1017.0))
+        topic.state = 'idle'
         self.assertIn("💤 当前空闲 · 无活动", liveness.card_text(topic, 1017.0))
 
     def test_finished_tool_is_replaced_by_idle_activity_and_parallel_tool_survives(self):
@@ -125,7 +128,7 @@ class MonitorTests(unittest.TestCase):
         after_second, after_all = asyncio.run(scenario())
         self.assertIn("first", after_second)                       # 并行的第一条仍在执行
         self.assertNotIn("second", after_second)
-        self.assertIn("💤 当前空闲 · 无活动", after_all)
+        self.assertIn("本轮尚未结束 · 暂无工具执行", after_all)
         self.assertNotIn("first", after_all)                       # 不再残留已完成命令
 
     def test_tool_card_line_is_short_and_meaningful(self):

@@ -1246,6 +1246,9 @@ pending_typing: dict[int, asyncio.Task] = {}
 def start_typing(bot, chat_id: int, topic_id: int):
     """私聊用原生 Thinking 草稿；群聊保持 sendChatAction。"""
     if _private_thread_mode():
+        from src.liveness import has_status_card
+        if has_status_card(topic_id):
+            return
         from src.telegram_ui import drafts
         drafts.begin(bot, chat_id, topic_id)
         return
