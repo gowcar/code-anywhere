@@ -99,7 +99,7 @@ class NodeRegistry:
                 raise ValueError('Existing Node identity or connection differs; re-pair explicitly')
             if any(n['id'] != node['id'] and n['name'] == node['name'] for n in nodes.values()):
                 raise ValueError('Node name already exists')
-            nodes[node['id']] = node
+            nodes[node['id']] = {k: v for k, v in node.items() if k != 'projects'}
             if node['id'] in data.get('removed', {}):
                 raise ValueError('Restore the removed Node before registering it')
             private_json(self.path, data)
@@ -121,6 +121,19 @@ class NodeRegistry:
                 data.setdefault('labels', {})[node_id] = name
             private_json(self.path, data)
         return self.get(node_id)
+
+    def configure(self, node):
+        """Save a same-device configuration verified by the provisioner."""
+        if not IDENTIFIER.fullmatch(node['id']) or not SSH_HOST.fullmatch(node['ssh_host']):
+            raise ValueError('Invalid Node configuration')
+        with self.locked():
+            data = self.document()
+            current = data['nodes'].get(node['id'])
+            if not current or any(current.get(k) != node.get(k) for k in ('identity', 'home')):
+                raise ValueError('Existing Node identity differs')
+            data['nodes'][node['id']] = {k: v for k, v in {**current, **node}.items() if k != 'projects'}
+            private_json(self.path, data)
+        return self.get(node['id'])
 
     def remove(self, node_id):
         """Remove a management entry; retain all project grants and remote data."""

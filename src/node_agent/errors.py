@@ -25,5 +25,10 @@ class NodeProvisionError(RuntimeError):
             'service': '节点服务尚未就绪，已有安装保留，可重试检查。',
             'permissions': '远程节点权限不足，无法完成已确认的操作。',
             'invalid': '节点配置或请求无效，未完成操作。',
+            'python': '设备需要 Python 3.10 或更新版本；请先安装，再点击重新检查。',
+            'ssh_setup': '尚未取得设备 SSH 主机密钥，请检查远程登录、主机地址、端口和网络后重试。',
+            'ssh_auth': 'SSH 公钥登录未通过；请在目标设备的对应用户下执行公钥安装命令，再重新检查。',
+            'ssh_identity': 'SSH 主机密钥与已确认记录不一致，请核对设备身份后重新配置连接。',
+            'removed': '所选节点已移除或尚未完成接入，请返回节点列表重新选择。',
         }
         super().__init__(messages.get(code, '远程节点配置尚未完成，可检查连接后重试。'))

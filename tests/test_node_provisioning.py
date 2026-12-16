@@ -4,6 +4,10 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import shlex
+import subprocess
+from contextlib import redirect_stdout
+from io import StringIO
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -13,6 +17,7 @@ from src.node_agent.errors import NodeProvisionError, NodeUnavailable
 from src.node_agent.provision import Provisioner
 from src.node_agent.registry import NodeRegistry, private_json
 from src.node_agent.proxy import NodeConnection
+from src.node_agent.connection import Enrollment, authorize_command, ssh_argv
 
 
 class ProvisioningTests(unittest.TestCase):
@@ -110,6 +115,18 @@ class ProvisioningTests(unittest.TestCase):
             bootstrap.handle(request)
         self.assertEqual(failure.exception.code, 'busy')
         self.assertEqual(self.config.read_text(), before)
+        service.assert_not_called()
+
+    def test_workspace_configuration_does_not_restart_agent_move_files_or_expand_existing_grants(self):
+        new_root = self.home / 'new-workspace'
+        request = {'action': 'configure', 'node_id': 'test-node', 'name': 'm4', 'identity': 'a'*64,
+            'home': str(self.home), 'workspace_root': str(new_root)}
+        with patch.object(bootstrap, 'service') as service:
+            info = bootstrap.handle(request)
+        self.assertEqual(info['workspace_root'], str(new_root))
+        self.assertTrue(new_root.is_dir())
+        self.assertTrue(self.root.is_dir())
+        self.assertEqual(json.loads(self.config.read_text())['projects'], self.doc['projects'])
         service.assert_not_called()
 
 
@@ -289,3 +306,89 @@ class OfflineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result['system'],'Darwin')
             self.assertEqual(result['ready']['node_id'],'work-mac')
             provision.runner.assert_not_awaited()
+
+    async def test_verified_connection_change_preserves_project_secrets_roots_and_bridge(self):
+        with tempfile.TemporaryDirectory() as root:
+            registry = NodeRegistry(Path(root)/'registry.json')
+            node = {'id':'work-mac','name':'m4','ssh_host':'old-host','home':'/Users/a','identity':'a'*64,
+                    'workspace_root':'/Users/a/workspace','registered':True}
+            registry.put(node)
+            grant = registry.grants/'misc.json'
+            original = {'node_id':'work-mac','project_id':'misc','local_release':'/private/release',
+                'ssh_command':['ssh','old-host','existing bridge command'],
+                'projects':{'misc':{'secret':'s'*48,'enabled':True,'roots':['/Users/a/workspace/misc'],
+                                   'capabilities':['node.info','fs.read']}}}
+            private_json(grant, original)
+            reply = {'node_id':'work-mac','identity':'a'*64,'home':'/Users/a','workspace_root':'/Users/a/new'}
+            runner = AsyncMock(return_value=reply)
+            provision = Provisioner(registry,runner=runner)
+            data = {**node,'ssh_host':'new-host','workspace_root':'/Users/a/new'}
+            await provision.configure(data,'e'*32)
+            updated = json.loads(grant.read_text())
+            self.assertEqual(updated['projects'], original['projects'])
+            self.assertEqual(updated['ssh_command'][-2:], ['new-host','existing bridge command'])
+            self.assertEqual(registry.get('work-mac')['workspace_root'],'/Users/a/new')
+            self.assertEqual(len(registry.get('work-mac')['projects']),1)
+            saved = grant.read_bytes()
+            await provision.configure(data,'e'*32)
+            self.assertEqual(grant.read_bytes(),saved)
+            runner.reset_mock()
+            with self.assertRaises(NodeProvisionError):
+                await provision.configure({**data,'identity':'b'*64},'f'*32)
+            runner.assert_not_awaited()
+
+
+class EnrollmentTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.enrollment = Enrollment(self.root/'keys')
+        self.operation = 'c'*32
+
+    async def test_only_public_key_is_shown_and_authorization_command_is_idempotent(self):
+        public = await self.enrollment.public_key(self.operation)
+        instruction = authorize_command(public)
+        self.assertNotIn('PRIVATE KEY', instruction)
+        self.assertTrue(public.startswith('ssh-ed25519 '))
+        args = shlex.split(instruction)
+        self.assertEqual(args[:2], ['python3','-c'])
+        home = self.root/'device'
+        home.mkdir()
+        with patch('pathlib.Path.home',return_value=home), redirect_stdout(StringIO()):
+            exec(args[2])
+            exec(args[2])
+        authorized = home/'.ssh/authorized_keys'
+        self.assertEqual(authorized.read_text().splitlines(), [public])
+        self.assertEqual(authorized.stat().st_mode & 0o077,0)
+
+    async def test_host_fingerprint_matches_openssh_and_is_not_trusted_before_user_confirmation(self):
+        public = await self.enrollment.public_key(self.operation)
+        connection = self.enrollment.connection(self.operation,'user','192.0.2.1',2222)
+        key_type,key,*_ = public.split()
+        with patch('src.node_agent.connection.command',AsyncMock(return_value='192.0.2.1 '+key_type+' '+key)):
+            scanned = await self.enrollment.scan(connection)
+        expected = subprocess.check_output(['ssh-keygen','-lf',str(self.enrollment.directory(self.operation)/'identity.pub')],text=True).split()[1]
+        self.assertEqual(scanned['fingerprints'],[expected])
+        self.assertFalse(Path(connection['known_hosts']).exists())
+        self.enrollment.trust(connection,scanned['host_keys'])
+        self.assertTrue(Path(connection['known_hosts']).read_text().startswith('[192.0.2.1]:2222 '))
+        args = ssh_argv(connection)
+        self.assertIn('StrictHostKeyChecking=yes',args)
+        self.assertIn('IdentitiesOnly=yes',args)
+
+    async def test_interrupted_public_key_generation_recovers_the_existing_private_identity(self):
+        public = await self.enrollment.public_key(self.operation)
+        path = self.enrollment.directory(self.operation)/'identity'
+        before = path.read_bytes()
+        path.with_suffix('.pub').unlink()
+        recovered = await self.enrollment.public_key(self.operation)
+        self.assertEqual(public.split()[:2],recovered.split()[:2])
+        self.assertEqual(path.read_bytes(),before)
+
+    def test_shell_fragments_and_invalid_ports_are_rejected_before_spawning(self):
+        for host in ['host;id','host --option','-p','user@host','host\nother']:
+            with self.subTest(host=host), self.assertRaises(ValueError):ssh_argv(host)
+        for port in [0,65536,True,'22']:
+            with self.subTest(port=port),self.assertRaises(ValueError):
+                self.enrollment.connection(self.operation,'user','host',port)

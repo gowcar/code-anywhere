@@ -12,6 +12,7 @@ from . import bootstrap
 from .errors import NodeProvisionError, NodeUnavailable
 from .registry import SSH_HOST, NodeRegistry, private_json
 from .proxy import NodeConnection
+from .connection import ssh_argv, transport
 
 
 class Provisioner:
@@ -21,26 +22,29 @@ class Provisioner:
 
     @staticmethod
     async def ssh(host, payload):
-        if not SSH_HOST.fullmatch(host):
-            raise ValueError('Use an SSH alias or hostname without shell syntax')
         source = Path(bootstrap.__file__).read_text()
-        command = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-                   '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=2',
-                   host, shlex.join(['python3', '-c', source])]
+        command = [*ssh_argv(host), shlex.join(['env',
+            'PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', 'python3', '-c', source])]
         process = None
         try:
             process = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=4 * 1024 * 1024)
-            out, _ = await asyncio.wait_for(process.communicate(json.dumps(payload).encode()), timeout=75)
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=4 * 1024 * 1024)
+            out, error = await asyncio.wait_for(process.communicate(json.dumps(payload).encode()), timeout=75)
             if process.returncode:
+                if b'Permission denied' in error:
+                    raise NodeProvisionError('ssh_auth')
+                if b'Host key verification failed' in error or b'REMOTE HOST IDENTIFICATION' in error:
+                    raise NodeProvisionError('ssh_identity')
+                if b'python3' in error and (b'not found' in error or b'No such file' in error):
+                    raise NodeProvisionError('python')
                 raise ConnectionError()
             result = json.loads(out)
             if not result.get('ok'):
                 raise NodeProvisionError(result.get('code', 'invalid'))
             return result['data']
         except (ConnectionError, OSError, ValueError, asyncio.TimeoutError):
-            raise NodeUnavailable(payload.get('node_id', host),
-                uncertain=process is not None and payload['action'] in {'register', 'create_project'}) from None
+            raise NodeUnavailable(payload.get('node_id', host if isinstance(host, str) else host['host']),
+                uncertain=process is not None and payload['action'] in {'register', 'create_project', 'configure'}) from None
         finally:
             if process and process.returncode is None:
                 process.kill()
@@ -76,7 +80,7 @@ class Provisioner:
         if existing and existing.get('registered') and any(existing[k] != data[k] for k in ('identity', 'home', 'ssh_host')):
             raise NodeProvisionError('identity')
         revision, files = self.bundle()
-        reply = await self.runner(data['ssh_host'], {'action': 'register', 'operation_id': operation_id,
+        reply = await self.runner(transport(data), {'action': 'register', 'operation_id': operation_id,
             'node_id': data['id'], 'name': data['name'], 'identity': data['identity'], 'home': data['home'],
             'workspace_root': data['workspace_root'], 'revision': revision, 'files': files})
         if (reply['identity'] != data['identity'] or reply['node_id'] != data['id']
@@ -84,6 +88,8 @@ class Provisioner:
             raise NodeProvisionError('identity')
         release = self.publish_local(revision, files)
         node = {k: data[k] for k in ('id', 'name', 'ssh_host', 'identity', 'home', 'workspace_root')}
+        if data.get('ssh_connection'):
+            node['ssh_connection'] = data['ssh_connection']
         node.update(registered=True, system=reply['system'], shell_sandbox=reply['shell_sandbox'],
                     remote_release=reply['release'], remote_python=reply['python'], socket=reply['socket'],
                     local_release=str(release), revision=revision)
@@ -101,13 +107,34 @@ class Provisioner:
                 return {'hostname': node['name'], 'system': ready['os'], 'ready': ready}
             finally:
                 await connection.close()
-        return await self.runner(node['ssh_host'], {'action': 'health', 'node_id': node['id'],
+        return await self.runner(transport(node), {'action': 'health', 'node_id': node['id'],
             'identity': node.get('identity'), 'workspace_root': node.get('workspace_root') or '~/workspace'})
+
+    async def configure(self, data, operation_id):
+        node = self.registry.get(data['id'])
+        if not node or not node.get('registered') or any(node[k] != data[k] for k in ('identity', 'home')):
+            raise NodeProvisionError('identity')
+        reply = await self.runner(transport(data), {'action': 'configure', 'operation_id': operation_id,
+            'node_id': data['id'], 'identity': data['identity'], 'home': data['home'],
+            'workspace_root': data['workspace_root'], 'name': node['name']})
+        if any(reply.get(k) != data[k] for k in ('identity', 'home', 'workspace_root')) or reply.get('node_id') != data['id']:
+            raise NodeProvisionError('identity')
+        # Each grant keeps its secret, roots, capabilities and bridge command.
+        # Repeating this saved operation completes any interrupted local updates.
+        from .policy import load_config
+        from .manage import inventory
+        for grant in inventory(self.registry.grants) if transport(node) != transport(data) else []:
+            if grant['node_id'] == node['id']:
+                doc = load_config(grant['proxy_config'])
+                doc['ssh_command'] = [*ssh_argv(transport(data)), doc['ssh_command'][-1]]
+                private_json(grant['proxy_config'], doc)
+        return self.registry.configure({**node, 'ssh_host': data['ssh_host'],
+            'ssh_connection': data.get('ssh_connection'), 'workspace_root': data['workspace_root']})
 
     async def create_project(self, node_id, name, operation_id):
         node = self.registry.get(node_id)
         if not node or not node.get('registered'):
-            raise NodeProvisionError('identity')
+            raise NodeProvisionError('removed')
         project = 'project_' + operation_id
         path = self.registry.grants / (project + '--' + node_id + '.json')
         remote = str(Path(node['workspace_root']) / name)
@@ -118,9 +145,7 @@ class Provisioner:
             capabilities = ['node.info', 'fs.read', 'fs.write']
             if node['shell_sandbox']:
                 capabilities.append('shell.run')
-            ssh = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-                   '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
-                   node['ssh_host'], shlex.join(['env', 'PYTHONPATH=' + node['remote_release'], node['remote_python'],
+            ssh = [*ssh_argv(transport(node)), shlex.join(['env', 'PYTHONPATH=' + node['remote_release'], node['remote_python'],
                                                 '-m', 'src.node_agent', 'bridge', '--socket', node['socket']])]
             doc = {'node_id': node_id, 'project_id': project, 'ssh_command': ssh, 'local_release': node['local_release'],
                    'provisioning': {'operation_id': operation_id, 'status': 'pending'},

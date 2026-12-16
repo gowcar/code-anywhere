@@ -222,6 +222,18 @@ def register(request):
             'socket': str(Path.home() / '.local/run/code-anywhere/node.sock'), 'ready': ready}
 
 
+def configure(request):
+    info = inspect(request)
+    doc = config()
+    if (info['identity'] != request['identity'] or info['home'] != request['home']
+            or doc.get('node_id') != request['node_id'] or info['workspace_root'] != request['workspace_root']):
+        raise Failure('identity')
+    Path(info['workspace_root']).mkdir(parents=True, exist_ok=True, mode=0o700)
+    doc.update(name=request['name'], workspace_root=info['workspace_root'])
+    write_json(config_path(), doc)
+    return info
+
+
 def scaffold(name):
     return {'AGENTS.md': f'''# {name}
 
@@ -312,10 +324,13 @@ def handle(request):
         if request.get('identity') and info['identity'] != request['identity']:
             raise Failure('identity')
         try:
-            return {**info, 'ready': health()}
+            ready = health()
+            if ready.get('node_id') != request.get('node_id'):
+                raise Failure('identity')
+            return {**info, 'ready': ready}
         except (OSError, ValueError):
             raise Failure('service')
-    if action not in {'register', 'create_project'}:
+    if action not in {'register', 'create_project', 'configure'}:
         raise Failure('invalid')
     lock = Path.home() / '.local/state/code-anywhere/node-provision.lock'
     lock.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -325,11 +340,13 @@ def handle(request):
             fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Failure('busy')
-        return register(request) if action == 'register' else create_project(request)
+        return {'register': register, 'create_project': create_project, 'configure': configure}[action](request)
 
 
 def main():
     try:
+        if sys.version_info < (3, 10):
+            raise Failure('python')
         request = json.load(sys.stdin)
         result = {'ok': True, 'data': handle(request)}
     except Failure as exc:
