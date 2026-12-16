@@ -37,29 +37,41 @@ class NodeRegistry:
         self.path = Path(path or Path.home() / '.config/code-anywhere/node-registry.json')
         self.grants = Path(grants or self.path.parent / 'nodes')
 
-    def registered(self):
+    def document(self):
         if not self.path.exists():
-            return {}
+            return {'version': 1, 'nodes': {}}
         data = load_config(self.path)
         if data.get('version') != 1 or not isinstance(data.get('nodes'), dict):
             raise ValueError('Unsupported Node registry')
-        return data['nodes']
+        return data
+
+    def registered(self):
+        return self.document()['nodes']
 
     def all(self):
-        nodes = self.registered()
+        data = self.document()
+        nodes = data['nodes']
         # Existing Project Grants retain their identity and permissions. They
         # are discoverable but never silently authorize a parent workspace.
         for grant in inventory(self.grants):
             nid = grant['node_id']
-            if nid in nodes:
+            if nid in data.get('removed', {}):
+                continue
+            projects = nodes.setdefault(nid, {}).setdefault('projects', [])
+            projects.append({'id': grant['project_id'], 'directories': grant['roots'], 'enabled': grant['enabled']})
+            if nodes[nid].get('id'):
                 continue
             doc = load_config(grant['proxy_config'])
             command = doc['ssh_command']
             alias = command[-2] if len(command) >= 3 and Path(command[0]).name == 'ssh' else None
             if not alias or not SSH_HOST.fullmatch(alias):
                 alias = None
-            nodes[nid] = {'id': nid, 'name': nid, 'ssh_host': alias, 'registered': False,
-                          'workspace_root': None, 'legacy_config': grant['proxy_config']}
+            label = Path(grant['roots'][0]).name if grant['roots'] else '现有项目'
+            nodes[nid].update(id=nid, name=data.get('labels', {}).get(nid, '已接入设备 · ' + label),
+                             ssh_host=alias, registered=False, workspace_root=None,
+                             legacy_config=grant['proxy_config'])
+        for node in nodes.values():
+            node.setdefault('projects', [])
         return list(nodes.values())
 
     def get(self, node_id):
@@ -80,12 +92,60 @@ class NodeRegistry:
         if not isinstance(node.get('name'), str) or not 1 <= len(node['name']) <= 80:
             raise ValueError('A Node name is required')
         with self.locked():
-            nodes = self.registered()
+            data = self.document()
+            nodes = data['nodes']
             existing = nodes.get(node['id'])
             if existing and any(existing.get(k) != node.get(k) for k in ('ssh_host', 'home', 'identity')):
                 raise ValueError('Existing Node identity or connection differs; re-pair explicitly')
             if any(n['id'] != node['id'] and n['name'] == node['name'] for n in nodes.values()):
                 raise ValueError('Node name already exists')
             nodes[node['id']] = node
-            private_json(self.path, {'version': 1, 'nodes': nodes})
+            if node['id'] in data.get('removed', {}):
+                raise ValueError('Restore the removed Node before registering it')
+            private_json(self.path, data)
         return node
+
+    def rename(self, node_id, name):
+        if not isinstance(name, str) or not 1 <= len(name) <= 80 or name != name.strip() or not all(c.isprintable() for c in name):
+            raise ValueError('名字请使用1到80个可见字符，首尾不要留空格。')
+        with self.locked():
+            nodes = self.all()
+            if not any(n['id'] == node_id for n in nodes):
+                raise ValueError('该节点已被移除，请刷新列表。')
+            if any(n['id'] != node_id and n['name'] == name for n in nodes):
+                raise ValueError('这个节点名字已被使用，请换一个。')
+            data = self.document()
+            if node_id in data['nodes']:
+                data['nodes'][node_id]['name'] = name
+            else:
+                data.setdefault('labels', {})[node_id] = name
+            private_json(self.path, data)
+        return self.get(node_id)
+
+    def remove(self, node_id):
+        """Remove a management entry; retain all project grants and remote data."""
+        with self.locked():
+            node = self.get(node_id)
+            if not node:
+                return
+            data = self.document()
+            data['nodes'].pop(node_id, None)
+            data.setdefault('removed', {})[node_id] = node
+            private_json(self.path, data)
+
+    def removed(self):
+        return list(self.document().get('removed', {}).values())
+
+    def restore(self, node_id):
+        with self.locked():
+            data = self.document()
+            node = data.get('removed', {}).get(node_id)
+            if not node:
+                return self.get(node_id)
+            if any(n['name'] == node['name'] for n in self.all()):
+                raise ValueError('同名节点已存在，请先为当前节点改名。')
+            if node.get('registered'):
+                data['nodes'][node_id] = {k: v for k, v in node.items() if k != 'projects'}
+            data['removed'].pop(node_id)
+            private_json(self.path, data)
+        return self.get(node_id)

@@ -145,6 +145,44 @@ class RegistryTests(unittest.TestCase):
         self.assertNotIn('secret', json.dumps(self.registry.all()))
         self.assertFalse(self.registry.path.exists())
 
+    def test_name_legacy_device_m4_and_remove_restore_without_changing_its_project_access(self):
+        path = self.registry.grants / 'existing.json'
+        private_json(path, {'node_id': 'work-mac', 'project_id': 'misc',
+            'ssh_command': ['ssh', '-T', 'seatalk-m4', 'python3 bridge'],
+            'projects': {'misc': {'enabled': True, 'secret': 's'*48, 'roots': ['/Users/test/workspace/misc']}}})
+        original = path.read_bytes()
+        node = self.registry.rename('work-mac', 'm4')
+        self.assertEqual(node['name'], 'm4')
+        self.assertFalse(node['registered'])
+        self.assertIsNone(node['workspace_root'])
+        self.assertEqual(node['projects'][0]['directories'], ['/Users/test/workspace/misc'])
+        self.registry.remove('work-mac')
+        self.assertEqual(self.registry.all(), [])
+        self.assertEqual(NodeRegistry(self.registry.path).all(), [])
+        self.registry.restore('work-mac')
+        self.assertEqual(self.registry.get('work-mac')['name'], 'm4')
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_registered_device_metadata_changes_keep_its_verified_identity_and_hide_removed_entries(self):
+        self.registry.put(self.node)
+        renamed = self.registry.rename('work-mac', 'm4')
+        self.assertEqual(renamed['identity'], self.node['identity'])
+        self.assertEqual(renamed['ssh_host'], self.node['ssh_host'])
+        self.registry.remove('work-mac')
+        self.assertIsNone(self.registry.get('work-mac'))
+        self.registry.restore('work-mac')
+        self.assertEqual(self.registry.get('work-mac')['name'], 'm4')
+        self.assertTrue(self.registry.get('work-mac')['registered'])
+
+    def test_duplicate_or_invalid_names_do_not_change_any_device(self):
+        self.registry.put(self.node)
+        self.registry.put({**self.node, 'id': 'home-mac', 'name': '家中电脑'})
+        before = self.registry.path.read_bytes()
+        for name in ['家中电脑', ' m4', 'm4\n', '']:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.registry.rename('work-mac', name)
+        self.assertEqual(self.registry.path.read_bytes(), before)
+
 
 class OfflineTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_offline_is_clear_and_failed_write_is_not_misreported_as_unexecuted(self):
