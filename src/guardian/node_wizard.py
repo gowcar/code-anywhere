@@ -14,7 +14,7 @@ from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, CommandHa
 from src.node_agent.connection import Enrollment, SSH_USER, authorize_command, transport
 from src.node_agent.errors import NodeProvisionError, NodeUnavailable
 from src.node_agent.registry import IDENTIFIER, SSH_HOST
-from .panels import QUICK_ACTIONS, present_panel
+from .panels import QUICK_ACTIONS, begin_navigation, bind_navigation, navigation_current, present_panel
 
 log = logging.getLogger(__name__)
 RUNNING = {'node_scanning', 'node_checking', 'node_registering', 'node_configuring', 'node_reconnecting'}
@@ -67,6 +67,7 @@ class NodeWizard:
         return await message.reply_text(text, message_thread_id=self.guardian_topic, parse_mode=None, **kwargs)
 
     async def panel(self, message, text, markup, *, edit=False):
+        if not navigation_current():return message
         if edit and hasattr(message, 'edit_text'):
             try:
                 result = await message.edit_text(text, reply_markup=markup, parse_mode=None)
@@ -75,17 +76,20 @@ class NodeWizard:
                 if 'message is not modified' in str(exc).lower():
                     return message
                 raise
-        return await self.reply(message, text, reply_markup=markup)
+        sent=await self.reply(message, text, reply_markup=markup)
+        bind_navigation(sent)
+        return sent
 
     @staticmethod
     def keyboard(job, *buttons):
+        buttons=(*buttons,('管理首页','mg:home'))
         return InlineKeyboardMarkup([[InlineKeyboardButton(label, **({'url': action} if action.startswith('https://') else
-                                      {'callback_data': f"nd:{job['id']}:{action}"}))]
+                                      {'callback_data': action if action.startswith('mg:') else f"nd:{job['id']}:{action}"}))]
                                       for label, action in buttons])
 
     @staticmethod
     def menu(*buttons):
-        return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data='nd:' + action)]
+        return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=action if action.startswith('mg:') else 'nd:' + action)]
                                       for label, action in buttons])
 
     def find(self, key, *, removed=False):
@@ -120,7 +124,11 @@ class NodeWizard:
     async def start(self, update, context):
         if not self.permitted(update):
             return
-        await self.list_nodes(update.effective_message, update.effective_user.id)
+        message=update.effective_message
+        begin_navigation(message)
+        active=self.state.active(message.chat_id,self.guardian_topic,update.effective_user.id)
+        if active and active['data'].get('kind')=='node':self.state.pause(active['id'],True)
+        await self.list_nodes(message, update.effective_user.id)
         raise ApplicationHandlerStop
 
     def listing(self, user, chat):
@@ -139,6 +147,7 @@ class NodeWizard:
         if active and active['data'].get('kind') == 'node':
             buttons.append(('继续未完成的设置', 'resume:' + active['id']))
         buttons.append(('刷新在线状态', 'list:all'))
+        buttons.append(('管理首页','mg:home'))
         return '\n'.join(lines), self.menu(*buttons)
 
     async def list_nodes(self, message, user, *, edit=False, refresh=True):
@@ -187,8 +196,9 @@ class NodeWizard:
                    ('修改名称', 'rename:' + key), ('默认工作区', 'workspace:' + key),
                    ('修改连接', 'connection:' + key), ('移除节点', 'remove:' + key),
                    ('返回节点列表', 'list:all')]
+        buttons.append(('管理首页','mg:home'))
         if node.get('registered'):
-            buttons.insert(-1, ('更新 Agent', 'upgrade:' + key))
+            buttons.insert(-2, ('更新 Agent', 'upgrade:' + key))
         sent = await self.panel(message, '\n'.join(lines), self.menu(*buttons), edit=edit)
         if refresh:
             async def refresh_detail():
@@ -335,8 +345,9 @@ class NodeWizard:
         if m.text in QUICK_ACTIONS:
             return
         job = self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id)
-        if not job or job['data'].get('kind') != 'node' or job['state'] not in TEXT_STATES:
+        if not job or job.get('input_paused') or job['data'].get('kind') != 'node' or job['state'] not in TEXT_STATES:
             return
+        begin_navigation(m,job['data'].get('panel_id'))
         value, state = m.text.strip(), job['state']
         try:
             if state in {'node_name', 'node_rename'}:
@@ -472,6 +483,7 @@ class NodeWizard:
         if not self.permitted(update):
             return
         query = update.callback_query
+        begin_navigation(query.message)
         try:
             await query.answer()
         except BadRequest as exc:
@@ -512,6 +524,9 @@ class NodeWizard:
         elif key == 'resume':
             job = self.state.get(action)
             if job and job['user_id'] == user and job['chat_id'] == message.chat_id and job['data'].get('kind') == 'node':
+                self.state.pause(job['id'],False)
+                if type(getattr(message,'message_id',None)) is int:self.state.update_data(job['id'],panel_id=message.message_id)
+                job=self.state.get(job['id'])
                 await self.present(message, job)
         elif key == 'new' and self.projects:
             await self.projects.start(update, context)

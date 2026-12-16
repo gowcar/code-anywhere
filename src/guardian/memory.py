@@ -12,7 +12,7 @@ from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, CommandHa
 
 from src.memory_access import MemoryAccess
 from src.project_memory import STATES, checked_text
-from .panels import QUICK_ACTIONS, present_panel
+from .panels import QUICK_ACTIONS, begin_navigation, bind_navigation, navigation_current, present_panel
 
 LABELS = {'constraint':'用户约束', 'decision':'决策', 'lesson':'经验', 'fact':'事实',
           'candidate':'候选', 'active':'已启用', 'retired':'已停用'}
@@ -80,9 +80,11 @@ class MemoryUI:
 
     @staticmethod
     def menu(*buttons):
-        return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data='mm:'+action)] for label, action in buttons])
+        if not any(action=='mg:home' for _,action in buttons):buttons=(*buttons,('管理首页','mg:home'))
+        return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=action if action.startswith('mg:') else 'mm:'+action)] for label, action in buttons])
 
     async def panel(self, message, text, buttons, *, edit=False):
+        if not navigation_current():return
         markup = self.menu(*buttons)
         if edit and hasattr(message, 'edit_text'):
             try:
@@ -92,13 +94,19 @@ class MemoryUI:
                 if 'message is not modified' not in str(exc).lower():
                     raise
                 return
-        await message.reply_text(text[:3800], message_thread_id=self.guardian_topic, reply_markup=markup, parse_mode=None)
+        sent=await message.reply_text(text[:3800], message_thread_id=self.guardian_topic, reply_markup=markup, parse_mode=None)
+        bind_navigation(sent)
 
     async def start(self, update, context):
         if not self.permitted(update): return
         m=update.effective_message
+        begin_navigation(m)
         job=self.state.active(m.chat_id,m.message_thread_id,update.effective_user.id)
-        if job and job['data'].get('kind')=='memory': await self.present(m,job)
+        if job and job['data'].get('kind')=='memory':
+            self.state.pause(job['id'],False)
+            self.state.update_data(job['id'],panel_id=None)
+            job=self.state.get(job['id'])
+            await self.present(m,job)
         else: await self.list_projects(m)
         raise ApplicationHandlerStop
 
@@ -108,6 +116,7 @@ class MemoryUI:
                  for p in projects[page*8:page*8+8]]
         if page: buttons.append(('上一页', f'list:{page-1}'))
         if len(projects)>(page+1)*8: buttons.append(('下一页', f'list:{page+1}'))
+        buttons.append(('管理首页','mg:home'))
         await self.panel(message, '项目记忆\n选择项目查看可复用经验及来源，或纠正、停用和导出。', buttons, edit=edit)
 
     async def home(self, message, project, *, edit=True):
@@ -185,7 +194,8 @@ class MemoryUI:
         m=update.effective_message
         if m.text in QUICK_ACTIONS: return
         job=self.state.active(m.chat_id,m.message_thread_id,update.effective_user.id)
-        if not job or job['data'].get('kind')!='memory': return
+        if not job or job.get('input_paused') or job['data'].get('kind')!='memory': return
+        begin_navigation(m,job['data'].get('panel_id'))
         try:
             async with self.locks.setdefault(job['id'],asyncio.Lock()):
                 job=self.state.get(job['id']);data=job['data'];state=job['state'];value=m.text.strip()
@@ -231,6 +241,7 @@ class MemoryUI:
     async def callback(self, update, context):
         if not self.permitted(update): return
         q=update.callback_query
+        begin_navigation(q.message)
         try:
             await q.answer()
         except BadRequest as exc:

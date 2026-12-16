@@ -21,7 +21,7 @@ from src.opencode.store import Store
 from src.opencode.thread_store import conversation_url
 from src.node_agent.provision import Provisioner
 from src.node_agent.errors import NodeUnavailable, NodeProvisionError
-from .panels import QUICK_ACTIONS, present_panel
+from .panels import QUICK_ACTIONS, begin_navigation, present_panel
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +55,15 @@ class WizardState:
         db.execute('''CREATE TABLE IF NOT EXISTS project_wizards (
             id TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, topic_id INTEGER NOT NULL,
             user_id INTEGER NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, created REAL NOT NULL)''')
+        if 'input_paused' not in {r[1] for r in db.execute('PRAGMA table_info(project_wizards)')}:
+            db.execute('ALTER TABLE project_wizards ADD COLUMN input_paused INTEGER NOT NULL DEFAULT 0')
         return db
+
+    def pause(self,wid,paused):
+        db=self.connection()
+        try:
+            with db:db.execute('UPDATE project_wizards SET input_paused=? WHERE id=?',(int(paused),wid))
+        finally:db.close()
 
     def get(self, wid):
         db = self.connection()
@@ -79,7 +87,7 @@ class WizardState:
         db = self.connection()
         try:
             with db:
-                db.execute('INSERT INTO project_wizards VALUES (?,?,?,?,?,?,?)',
+                db.execute('INSERT INTO project_wizards (id,chat_id,topic_id,user_id,state,data,created) VALUES (?,?,?,?,?,?,?)',
                            (wid, chat, topic, user, state, json.dumps(data or {}), time.time()))
         finally:
             db.close()
@@ -160,10 +168,13 @@ class ProjectWizard:
         self.node_wizard.install(app)
         from .memory import MemoryProjects, MemoryUI
         from src import config
-        MemoryUI(self.state, MemoryProjects(self.config_path,
+        self.memory_ui=MemoryUI(self.state, MemoryProjects(self.config_path,
             directories=(config.GUARDIAN_WORKSPACE, config.PROJECT_ROOT),
             bindings=(config.PROJECT_ROOT/'.bindings.json',)),
-            allowed_users=self.allowed_users,guardian_topic=self.guardian_topic).install(app)
+            allowed_users=self.allowed_users,guardian_topic=self.guardian_topic)
+        self.memory_ui.install(app)
+        from .management import ManagementUI
+        ManagementUI(self).install(app)
 
     def launch(self, bot, job, message=None):
         task = self.tasks.get(job['id'])
@@ -246,19 +257,24 @@ class ProjectWizard:
     def keyboard(job, *buttons):
         if job['data'].get('origin_node') and job['state'] in {'location', 'name', 'confirm'}:
             buttons = (*buttons, ('返回节点详情', 'node_back'))
-        return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"newp:{job['id']}:{action}")]
+        buttons=(*buttons,('管理首页','mg:home'))
+        return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=action if action.startswith('mg:') else f"newp:{job['id']}:{action}")]
                                       for label, action in buttons])
 
     async def start(self, update, context):
         if not self.permitted(update):
             return
         m = update.effective_message
+        begin_navigation(m)
         job = self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id)
-        if job and job['data'].get('kind') == 'node':
-            await self.reply(m, '正在注册节点，请用 /nodes 继续，或 /cancel 取消后再新建项目。')
+        if job and job['data'].get('kind') in {'node','memory'}:
+            await self.reply(m, '已有其他设置尚未完成，请用 /nodes 或 /memory 继续，或 /cancel 取消后再新建项目。')
             raise ApplicationHandlerStop
         if not job:
             job = self.state.create(m.chat_id, m.message_thread_id, update.effective_user.id, state='location')
+        self.state.pause(job['id'],False)
+        self.state.update_data(job['id'],panel_id=None)
+        job=self.state.get(job['id'])
         if job['state'] in {'name', 'location'} and getattr(context, 'args', None):
             name = ' '.join(context.args)
             if valid_name(name):
@@ -321,8 +337,9 @@ class ProjectWizard:
         if m.text in QUICK_ACTIONS:
             return
         job = self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id)
-        if not job or job['data'].get('kind') == 'node' or job['state'] != 'name':
+        if not job or job.get('input_paused') or job['data'].get('kind') == 'node' or job['state'] != 'name':
             return
+        begin_navigation(m,job['data'].get('panel_id'))
         if not valid_name(m.text):
             await self.reply(m, '项目名请用字母、中文或数字开头，可包含空格、短横线、下划线和点，不能包含路径分隔符。')
         else:
@@ -346,6 +363,7 @@ class ProjectWizard:
         if not self.permitted(update):
             return
         query = update.callback_query
+        begin_navigation(query.message)
         _, wid, action = query.data.split(':', 2)
         job = self.state.get(wid)
         if not job or job['user_id'] != update.effective_user.id or job['chat_id'] != query.message.chat_id:
