@@ -1,0 +1,184 @@
+{
+  "services": {
+    "code-anywhere-runtime.service": 366291,
+    "code-anywhere-guardian.service": 366290,
+    "code-anywhere-telegram-gateway.service": 52784,
+    "code-anywhere-opencode-work.service": 307351
+  },
+  "panes": {
+    "%27": {
+      "shell_pid": 361113,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 361117,
+          "name": "codex",
+          "start": "436964333"
+        }
+      ]
+    },
+    "%2": {
+      "shell_pid": 369802,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 369802,
+          "name": "codex",
+          "start": "418907747"
+        }
+      ]
+    },
+    "%18": {
+      "shell_pid": 378589,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 378597,
+          "name": "claude",
+          "start": "208079456"
+        }
+      ]
+    },
+    "%19": {
+      "shell_pid": 94514,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 94514,
+          "name": "codex",
+          "start": "208909689"
+        }
+      ]
+    },
+    "%3": {
+      "shell_pid": 300856,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 300856,
+          "name": "codex",
+          "start": "17090373"
+        }
+      ]
+    },
+    "%15": {
+      "shell_pid": 3818,
+      "dead": "0",
+      "agents": []
+    },
+    "%1": {
+      "shell_pid": 146414,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 146414,
+          "name": "codex",
+          "start": "55147289"
+        }
+      ]
+    },
+    "%5": {
+      "shell_pid": 348946,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 348946,
+          "name": "codex",
+          "start": "17362531"
+        }
+      ]
+    },
+    "%14": {
+      "shell_pid": 154411,
+      "dead": "0",
+      "agents": []
+    },
+    "%25": {
+      "shell_pid": 399439,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 399439,
+          "name": "codex",
+          "start": "419076514"
+        }
+      ]
+    },
+    "%26": {
+      "shell_pid": 220985,
+      "dead": "0",
+      "agents": []
+    },
+    "%4": {
+      "shell_pid": 348681,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 348681,
+          "name": "codex",
+          "start": "17361722"
+        }
+      ]
+    },
+    "%0": {
+      "shell_pid": 205879,
+      "dead": "0",
+      "agents": []
+    },
+    "%24": {
+      "shell_pid": 314912,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 314912,
+          "name": "claude",
+          "start": "321192895"
+        }
+      ]
+    },
+    "%16": {
+      "shell_pid": 58703,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 58703,
+          "name": "codex",
+          "start": "173930431"
+        }
+      ]
+    },
+    "%17": {
+      "shell_pid": 41693,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 41693,
+          "name": "codex",
+          "start": "190842262"
+        }
+      ]
+    },
+    "%13": {
+      "shell_pid": 75258,
+      "dead": "0",
+      "agents": [
+        {
+          "pid": 75258,
+          "name": "codex",
+          "start": "20397706"
+        }
+      ]
+    },
+    "%6": {
+      "shell_pid": 359651,
+      "dead": "1",
+      "agents": [
+        {
+          "pid": 75258,
+          "name": "codex",
+          "start": "20397706"
+        }
+      ]
+    }
+  }
+}
