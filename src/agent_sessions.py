@@ -17,6 +17,7 @@ from src.config import STATE_ROOT as PROJECT_ROOT
 
 RECEIPTS = PROJECT_ROOT / '.agent-message-receipts.sqlite3'
 _locks = {}
+hub = None
 SLEEPING_PREFIX = 'project:'
 
 
@@ -382,12 +383,17 @@ async def resolve_sender(source_session_id, sender):
 URGENT_STATES = {'waiting_input', 'running'}
 
 
-async def send_message(session_id, text, request_id, sender=None, source_session_id=None, urgent=False):
+async def send_message(session_id, text, request_id, sender=None, source_session_id=None, urgent=False, *, _verified_source=None):
     if not isinstance(text, str) or not text.strip() or len(text) > 16000:
         raise ValueError('text must contain 1–16000 characters')
     if not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', request_id or ''):
         raise ValueError('request_id required (1–128 letters, digits, _, ., :, -)')
-    sender, source_session_id = await resolve_sender(source_session_id, sender)
+    if _verified_source is None:
+        sender, source_session_id = await resolve_sender(source_session_id, sender)
+    else:
+        # Internal adapter context; never accepted from the public HTTP body.
+        sender = re.sub(r'[\x00-\x1f\[\]]', '_', _verified_source['label'])[:100]
+        source_session_id = _verified_source['session_id']
     target = sleeping_target(session_id)
     if source_session_id == session_id:
         return {'request_id': request_id, 'session_id': session_id,
@@ -509,17 +515,21 @@ async def send_message(session_id, text, request_id, sender=None, source_session
 
 async def handle_list(request):
     from aiohttp import web
-    return web.json_response({'sessions': [visible(s) for s in await discover_all()]})
+    return web.json_response({'sessions': await hub.sessions() if hub else [visible(s) for s in await discover_all()]})
 
 
 async def handle_status(request):
     from aiohttp import web
+    if hub and request.match_info['id'].startswith('opencode:'):
+        return web.json_response(await hub.feedback(request.match_info['id']))
     return web.json_response(await get_status(request.match_info['id']))
 
 
 async def handle_feedback(request):
     from aiohttp import web
     try:
+        if hub and (request.match_info['id'].startswith('opencode:') or hub.record(request.query.get('request_id'))):
+            return web.json_response(await hub.feedback(request.match_info['id'],request.query.get('request_id')))
         return web.json_response(await get_feedback(request.match_info['id'], request.query.get('request_id')))
     except ValueError as exc:
         return web.json_response({'error': str(exc)}, status=400)
@@ -529,9 +539,16 @@ async def handle_send(request):
     from aiohttp import web
     try:
         data = await request.json()
+        if hub and (data.get('source_session_id') or request.match_info['id'].startswith('opencode:')):
+            source=await hub.source_cli(data.get('source_session_id'))
+            result=await hub.send(source,request.match_info['id'],data.get('text'),data.get('request_id'),
+                urgent=data.get('urgent') is True,reply_to=data.get('reply_to'),details_path=data.get('details_path'))
+            return web.json_response(result)
         result = await send_message(request.match_info['id'], data.get('text'),
                                     data.get('request_id'), data.get('sender'), data.get('source_session_id'),
                                     urgent=data.get('urgent') is True)
         return web.json_response(result)
+    except PermissionError as exc:
+        return web.json_response({'error':str(exc)},status=403)
     except (ValueError, TypeError, AttributeError) as exc:
         return web.json_response({'error': str(exc)}, status=400)

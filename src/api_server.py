@@ -1490,6 +1490,11 @@ def create_api_app() -> web.Application:
     app.router.add_get("/agent/sessions/{id}", agent_sessions.handle_status)
     app.router.add_get("/agent/sessions/{id}/feedback", agent_sessions.handle_feedback)
     app.router.add_post("/agent/sessions/{id}/messages", agent_sessions.handle_send)
+    async def native_tools(request):
+        if agent_sessions.hub is None:
+            return web.json_response({'error':'Native collaboration adapter is not enabled'},status=503)
+        return await agent_sessions.hub.native_request(request)
+    app.router.add_post('/agent/native',native_tools)
     from src import browser_pool
     browser_pool.add_routes(app)
     # Hook callbacks

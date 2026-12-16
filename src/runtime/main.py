@@ -27,6 +27,7 @@ async def run() -> None:
     )
 
     opencode = None
+    session_hub = None
     if os.getenv("CODE_ANYWHERE_OPENCODE_URL"):
         from src.opencode.bridge import Bridge
         from src.opencode.client import OpenCodeClient
@@ -47,6 +48,12 @@ async def run() -> None:
             chat_id=config.CHAT_ID,
         )
         opencode.install(app)
+        if thread_config:
+            from src import agent_sessions
+            from src.session_hub import SessionHub
+            session_hub = SessionHub(client,config.PROCESS_STATE_DIR/'collaboration.sqlite3',
+                key_file=config.PROCESS_STATE_DIR/'native-adapter.key')
+            agent_sessions.hub = session_hub
 
     original_post_init = app.post_init
 
@@ -78,6 +85,10 @@ async def run() -> None:
     finally:
         if opencode:
             await opencode.close()
+        if session_hub:
+            from src import agent_sessions
+            agent_sessions.hub = None
+            session_hub.close()
         await stop_watchers()
         await worker.close()
 
