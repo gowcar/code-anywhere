@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from src import recon
+from src.project_memory import MemoryStore
 
 
 class ReconRootTests(unittest.TestCase):
@@ -68,6 +69,28 @@ class ReconRootTests(unittest.TestCase):
         self.assertTrue((self.child / "recon" / "PROGRESS.md").exists())
         self.assertNotIn("home 项目的进度。", context or "")
         self.assertEqual(home_root, home.resolve())
+
+    def test_large_progress_keeps_memory_recall_and_actual_utf8_budget(self):
+        recon.ensure_skeleton(str(self.root))
+        (self.root/'recon/PROGRESS.md').write_text('## 📍 当前位置\n节点管理。'*500)
+        store = MemoryStore(self.root)
+        entry = store.add(title='用户交付约束', kind='constraint', trigger='交付', action='必须区分已上线与待真人验证。',
+            verification='验收记录', evidence=['用户2026-12-17要求'], state='active')
+        ctx = recon.build_session_context(str(self.child))
+        self.assertIn('必须区分已上线', ctx)
+        self.assertIn(entry['id'], ctx)
+        self.assertLessEqual(len(ctx.encode()), recon.SESSION_CTX_MAX_BYTES)
+        store.revise(entry['id'], version=1, reason='用户取消', state='retired')
+        self.assertNotIn(entry['id'], recon.build_session_context(str(self.child)))
+
+    def test_last_current_position_section_is_extracted_and_corrupt_memory_does_not_block_startup(self):
+        recon.ensure_skeleton(str(self.root))
+        (self.root/'recon/PROGRESS.md').write_text('# PROGRESS\n\n## 📍 当前位置\n完成节点改造。\n')
+        path=self.root/'recon/wiki/MEMORY.json'
+        path.write_text('{not valid')
+        ctx=recon.build_session_context(str(self.root))
+        self.assertIn('完成节点改造', ctx)
+        self.assertIn('项目记忆暂不可读', ctx)
 
 
 if __name__ == "__main__":

@@ -126,6 +126,7 @@ _CLAUDE_TMPL = """# {{NAME}} — 项目协约
 ## Session 纪律
 - 开局先读 `recon/PROGRESS.md` 的「📍 当前位置」（Claude 由 SessionStart 自动注入摘要；Codex 需自己先读）。
 - 稳定知识查 `recon/wiki/`——**按需 Read 单篇，不要一次全读**（递进式加载省上下文）。
+- 结构化经验在 `recon/wiki/MEMORY.json`；先按当前任务检索，只采用 active 条目，用户新指示优先；候选经验须有来源和验证才能启用。
 - 做完一步实质工作 → **先回 PROGRESS 落一行再继续**（事件驱动，别攒到最后一次性写）。
 - 出结论标 🟢 + 资产路径；走不通标 🔴 + 原因；用户做决策 → 写决策日志（带日期）。
 
@@ -202,7 +203,7 @@ def ensure_skeleton(cwd: str) -> bool:
 
 def _extract_current_position(progress_text: str) -> str:
     """截取「## 📍 当前位置」到下一个 `## ` 之间的内容。"""
-    m = re.search(r"^##\s*📍[^\n]*\n(.*?)(?=^##\s)", progress_text, re.S | re.M)
+    m = re.search(r"^##\s*📍[^\n]*\n(.*?)(?=^##\s|\Z)", progress_text, re.S | re.M)
     if not m:
         return ""
     body = m.group(1)
@@ -250,14 +251,29 @@ def build_session_context(cwd: str) -> str | None:
         pos = _extract_current_position(text)
         wiki = _wiki_index(recon / "wiki")
 
+        from src.project_memory import MemoryStore
+        memory = ''
+        try:
+            memory = MemoryStore(recon.parent).summary(pos[:1000], max_bytes=850)
+        except (OSError, ValueError, KeyError, TypeError):
+            memory = '项目记忆暂不可读；原文件保留，请检查 recon/wiki/MEMORY.json。'
+
+        def clip(value, budget):
+            if len(value.encode()) <= budget:
+                return value
+            suffix = '\n…（完整见 recon/PROGRESS.md）'
+            return value.encode()[:max(0, budget-len(suffix.encode()))].decode(errors='ignore') + suffix
+
         parts: list[str] = []
         parts.append("本项目使用 recon/ 外脑（防上下文压缩失忆）。以下是 recon/PROGRESS.md 的「当前位置」摘要：")
         parts.append("")
-        parts.append(pos if pos else "（PROGRESS.md 尚未填写当前位置，是一份空白模板。）")
+        parts.append(clip(pos, 900 if memory else 1400) if pos else "（PROGRESS.md 尚未填写当前位置，是一份空白模板。）")
+        if memory:
+            parts.extend(['', memory])
         if wiki:
             parts.append("")
             parts.append("recon/wiki/ 稳定知识索引（需要时用 Read 读对应文件，不必现在全读）：")
-            parts.extend(wiki)
+            parts.extend(wiki[:10])
         parts.append("")
         parts.append("完整进度在 recon/PROGRESS.md。按项目协约：做完一步先回 PROGRESS 落一行；稳定知识写入 wiki 以控制 PROGRESS 体量。")
 
@@ -271,8 +287,7 @@ def build_session_context(cwd: str) -> str | None:
         out = "\n".join(parts)
         if len(out.encode("utf-8")) > SESSION_CTX_MAX_BYTES:
             # 超限：按字节安全截断（不破坏 UTF-8）
-            out = out.encode("utf-8")[:SESSION_CTX_MAX_BYTES].decode("utf-8", errors="ignore")
-            out += "\n…（摘要过长已截断，完整见 recon/PROGRESS.md）"
+            out = clip(out, SESSION_CTX_MAX_BYTES)
         return out
     except Exception:
         return None

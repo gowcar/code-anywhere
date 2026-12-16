@@ -411,6 +411,7 @@ class ProjectWizard:
         (temporary / 'recon/decisions').mkdir(parents=True, exist_ok=True)
         (temporary / 'AGENTS.md').write_text(f'# {name}\n\nProject Context lives in recon/.\n'
             '- Read recon/PROGRESS.md before work and after context changes.\n'
+            '- Search recon/wiki/MEMORY.json for relevant active memories; candidates are unverified and user corrections take precedence.\n'
             '- After a substantive step, update current progress, completed answers, pending user input and next action.\n'
             '- Keep PROGRESS at most 250 lines; move stable knowledge to recon/wiki and old decisions to recon/decisions.\n'
             '- Session changes do not authorize new work. Preserve user approval boundaries.\n')
