@@ -106,6 +106,49 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.client.request.assert_any_await("DELETE", "/api/session/ses_test/inbox/msg_queued")
         self.client.interrupt.assert_awaited_once_with("ses_test")
 
+    def stop_update(self, text=None, callback=None, user=100):
+        message = SimpleNamespace(message_thread_id=7, text=text, caption=None, effective_attachment=None)
+        return SimpleNamespace(effective_message=message, effective_chat=SimpleNamespace(id=42),
+            effective_user=SimpleNamespace(id=user), api_kwargs={},
+            callback_query=SimpleNamespace(data=callback, answer=AsyncMock()) if callback else None)
+
+    async def test_all_visible_stop_controls_interrupt_without_prompting_the_model(self):
+        for update in (self.stop_update(text='⏹ 中断'), self.stop_update(text='/stop'),
+                       self.stop_update(text='/abort'), self.stop_update(callback='oc:stop:now'),
+                       self.stop_update(callback='lv:abort:7')):
+            with self.subTest(update=update):
+                self.client.interrupt.reset_mock()
+                with self.assertRaises(ApplicationHandlerStop):
+                    await self.bridge.handle_update(update, None)
+                self.client.interrupt.assert_awaited_once_with('ses_test')
+                self.client.prompt.assert_not_awaited()
+                self.assertEqual(self.store.pending(), [])
+                call = self.bot.send_message.await_args
+                self.assertEqual(call.kwargs['message_thread_id'], 7)
+                self.assertIn('中断请求已提交', call.kwargs['text'])
+
+    async def test_stop_button_rejects_unauthorized_user(self):
+        with self.assertRaises(ApplicationHandlerStop):
+            await self.bridge.handle_update(self.stop_update(callback='oc:stop:now', user=999), None)
+        self.client.interrupt.assert_not_awaited()
+
+    async def test_stop_discards_only_target_topics_debounced_albums(self):
+        self.store.add_album_message('42:7:album', {'message_id': 1})
+        self.store.add_album_message('42:8:album', {'message_id': 2})
+        task = asyncio.create_task(asyncio.sleep(60))
+        self.bridge.albums['42:7:album'] = task
+        await self.bridge.stop(self.thread)
+        self.assertTrue(task.cancelled())
+        self.assertEqual(set(self.store.albums()), {'42:8:album'})
+
+    async def test_status_contains_a_working_stop_button(self):
+        self.bridge.ready.set()
+        self.client.session.return_value['id'] = 'ses_test'
+        with self.assertRaises(ApplicationHandlerStop):
+            await self.bridge.handle_update(self.stop_update(text='/status'), None)
+        button = self.bot.send_message.await_args.kwargs['reply_markup'].inline_keyboard[0][0]
+        self.assertEqual(button.callback_data, 'oc:stop:now')
+
     async def test_permission_buttons_reply_with_v2_decision(self):
         await self.event("permission.asked", id="per_test", action="shell", resources=["pwd"])
         data = self.bot.send_message.call_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data

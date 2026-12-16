@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 import aiohttp
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update, KeyboardButton, ReplyKeyboardMarkup
 from telegram.ext import ApplicationHandlerStop, TypeHandler
 from telegram.error import BadRequest
 
@@ -23,6 +23,12 @@ from .forms import Forms
 
 log = logging.getLogger("code-anywhere.opencode")
 TERMINAL = {"session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"}
+STOP_TEXT = '⏹ 中断'
+
+
+def stop_keyboard():
+    return ReplyKeyboardMarkup([[KeyboardButton(STOP_TEXT)]], resize_keyboard=True,
+                               is_persistent=True, input_field_placeholder='在当前项目对话；点中断可停止')
 
 
 class Bridge:
@@ -305,13 +311,24 @@ class Bridge:
             if stopped:
                 await self.stop(thread)
             elif update.callback_query:
-                async with self.locks[thread["session_id"]]:
-                    await self.callback(thread, update.callback_query)
+                query = update.callback_query
+                if query.data in {'oc:stop:now', f"lv:abort:{thread['topic_id']}"}:
+                    try:
+                        await query.answer('正在中断当前会话')
+                    except BadRequest:
+                        pass
+                    await self.stop(thread)
+                else:
+                    async with self.locks[thread["session_id"]]:
+                        await self.callback(thread, query)
             elif message and (message.text or message.caption or message.effective_attachment):
                 text = message.text or message.caption or ""
                 command = text.split(maxsplit=1)[0].split("@")[0] if text.startswith("/") else ""
-                if command in {"/abort", "/stop"}:
+                if command in {"/abort", "/stop"} or text == STOP_TEXT:
                     await self.stop(thread)
+                elif text == '📸 看终端':
+                    await self.send(thread, '这个项目使用 OpenCode，无 CLI 终端截图；可用 /status 查看会话，点中断或发送 /stop 停止。',
+                                    reply_markup=stop_keyboard())
                 elif command == "/model":
                     await self.models(thread)
                 elif command == "/permissions":
@@ -328,9 +345,11 @@ class Bridge:
                             text += f"\n内网：{self.internal_url}"
                         if self.public_url:
                             text += f"\n外网：{self.public_url}"
-                        await self.send(thread, text)
+                        await self.send(thread, text, reply_markup=InlineKeyboardMarkup([[
+                            InlineKeyboardButton(STOP_TEXT, callback_data='oc:stop:now')]]))
                 elif command:
-                    await self.send(thread, "OpenCode 通道支持 /model、/permissions、/status、/abort；其他设置可在同一会话的 Web/CLI 操作。")
+                    await self.send(thread, "OpenCode 通道支持 /model、/permissions、/status、/stop（中断）；其他设置可在同一会话的 Web/CLI 操作。",
+                                    reply_markup=stop_keyboard())
                 elif text and await self.forms.text(thread, text):
                     pass
                 elif message.media_group_id:
@@ -344,7 +363,16 @@ class Bridge:
         raise ApplicationHandlerStop
 
     async def stop(self, thread):
-        await self.drafts.pause(thread["topic_id"])
+        # A debounced album must not restart work after Stop.
+        prefix = f"{thread['chat_id']}:{thread['topic_id']}:"
+        cancelled = []
+        for key in set(self.albums) | set(self.store.albums()):
+            if key.startswith(prefix):
+                if task := self.albums.pop(key, None):
+                    task.cancel()
+                    cancelled.append(task)
+                self.store.remove_album(key)
+        await asyncio.gather(*cancelled, return_exceptions=True)
         async with self.locks[thread["session_id"]]:
             async with self.input_lock:
                 # Serialize cancellation against retries so Stop cannot race a
@@ -360,6 +388,9 @@ class Bridge:
                     await self.client.interrupt(thread["session_id"])
                 except (aiohttp.ClientError, TimeoutError, OpenCodeError):
                     await self.send(thread, "本地排队消息已取消；远端停止尚未确认，连接恢复后可用 /status 检查。")
+                else:
+                    await self.send(thread, '⏹ 中断请求已提交，当前会话的排队消息已取消。', reply_markup=stop_keyboard())
+        await self.drafts.pause(thread["topic_id"])
 
     async def input(self, thread, messages, context):
         from src.bot import _download_attachment

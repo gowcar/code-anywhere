@@ -466,8 +466,9 @@ This server directory contains connection instructions only.
                 bridge.bind(job['chat_id'], data['topic_id'], data['session_id'], data['directory'])
             key = 'project-welcome:' + job['id']
             if not bridge.sent(key):
+                from src.opencode.bridge import stop_keyboard
                 message = await bot.send_message(chat_id=job['chat_id'], message_thread_id=data['topic_id'],
-                    text=f"{data['name']} 已就绪。\n位置：{data.get('node_name', '服务器')} · {data.get('remote_directory', data['directory'])}\n直接在这里描述需求开始对话。后台更换会话后仍在此 Topic 继续。")
+                    text=f"{data['name']} 已就绪。\n位置：{data.get('node_name', '服务器')} · {data.get('remote_directory', data['directory'])}\n直接在这里描述需求开始对话。后台更换会话后仍在此 Topic 继续。\n点「⏹ 中断」或发送 /stop 可停止当前会话。", reply_markup=stop_keyboard())
                 bridge.mark(key, message.message_id)
             return self.state.save(job, 'done')
         finally:

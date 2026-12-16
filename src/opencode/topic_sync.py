@@ -90,5 +90,6 @@ class TopicSync:
                 self.store.mark(key + ':files')
         self.store.bind(self.chat_id, job['topic_id'], sid, thread['directory'])
         self.store.topic_phase(tid, 'bound')
+        from .bridge import stop_keyboard
         await self.bot.send_message(chat_id=self.chat_id, message_thread_id=job['topic_id'],
-            text=f"{thread['title']} 已就绪。直接在此 Topic 对话，后台更换会话后仍在这里继续。")
+            text=f"{thread['title']} 已就绪。直接在此 Topic 对话，后台更换会话后仍在这里继续。\n点「⏹ 中断」或发送 /stop 可停止当前会话。", reply_markup=stop_keyboard())

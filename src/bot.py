@@ -2143,6 +2143,7 @@ def create_app(
             BotCommand("model", "切换模型 / effort / 权限（按钮菜单）"),
             BotCommand("permissions", "Codex 权限：full / workspace / read-only"),
             BotCommand("abort", "中断当前回合，丢弃还没处理的排队消息"),
+            BotCommand("stop", "停止当前会话并取消排队消息"),
             BotCommand("screen", "看当前项目终端的截图"),
             BotCommand("vnc", "打开共享浏览器的远程画面（看 Agent 在干什么、提前登录网站）"),
             BotCommand("clear", "清空当前会话上下文（外脑会接续进度）"),
@@ -2192,6 +2193,7 @@ def create_app(
     app.add_handler(CommandHandler("issues", cmd_issues))
     app.add_handler(CommandHandler("new", cmd_new))
     app.add_handler(CommandHandler("abort", cmd_abort))
+    app.add_handler(CommandHandler("stop", cmd_abort))
     app.add_handler(CommandHandler("vnc", cmd_vnc))
     app.add_handler(CommandHandler("screen", cmd_screen))
     app.add_handler(CommandHandler("clear", cmd_clear))
