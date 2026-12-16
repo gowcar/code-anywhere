@@ -125,5 +125,18 @@ class SessionHubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['status'],'not_sent')
         self.assertEqual(self.store.inputs(self.thread['id']),[])
 
+    async def test_old_stdio_clients_can_use_an_explicit_reply_marker_without_reconnecting(self):
+        await self.hub.send(self.source,self.target,'请检查。','legacy-question')
+        await self.client.runtime.drain(self.thread)
+        peer={'session_id':self.target,'cwd':self.thread['directory'],'label':'target','backend':'opencode'}
+        sent={'status':'not_sent','detail':'original CLI busy','session_id':self.source['session_id'],'request_id':'legacy-answer'}
+        with patch('src.agent_sessions.send_message',AsyncMock(return_value=sent)):
+            await self.hub.send(peer,self.source['session_id'],'[Reply to legacy-question] 已完成只读检查。','legacy-answer')
+        parent=(await self.hub.feedback(self.target,'legacy-question'))['delivery']
+        self.assertEqual(parent['status'],'replied')
+        self.assertEqual(parent['reply_text'],'已完成只读检查。')
+        with self.assertRaises(ValueError):
+            await self.hub.send(peer,self.source['session_id'],'[Reply to legacy-question] 不一致。','bad',reply_to='other-question')
+
 
 if __name__=='__main__': unittest.main()

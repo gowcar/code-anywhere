@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import stat
 import time
 
 from src import agent_sessions
@@ -97,6 +98,7 @@ class SessionHub:
         else:
             status = 'rotating' if self.store.rotation(thread['id']) else 'waiting_input'
         return {'session_id': NATIVE+thread['id'], 'native_session_id': info['id'],
+                'canonical_session_id':thread['canonical_sid'],
                 'backend': 'opencode', 'project': Path(thread['directory']).name,
                 'cwd': thread['directory'], 'title': info.get('title') or thread['title'],
                 'status': status, 'activity': status, 'observed_at': time.time(),
@@ -164,9 +166,17 @@ class SessionHub:
             finally:
                 await connection.close()
         else:
-            if not path.resolve().is_relative_to(root.resolve()) or path.stat().st_size > 64*1024:
-                raise ValueError('Details exceed project scope or size limit')
-            text = path.read_text()
+            from src.node_agent.policy import restricted_parent
+            parent,name=restricted_parent({'roots':[str(root)]},str(path))
+            try:
+                fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=parent)
+                with os.fdopen(fd,'r') as source_file:
+                    info=os.fstat(source_file.fileno())
+                    if not stat.S_ISREG(info.st_mode) or info.st_size>64*1024:
+                        raise ValueError('Details must be a regular Markdown file of at most 64 KiB')
+                    text=source_file.read(64*1024+1)
+            finally:
+                os.close(parent)
         if len(text.encode()) > 64*1024:
             raise ValueError('Details exceed 64 KiB')
         return {'name':path.name, 'content':text, 'sha256':hashlib.sha256(text.encode()).hexdigest()}
@@ -175,6 +185,11 @@ class SessionHub:
         if not REQUEST.fullmatch(request_id or '') or not isinstance(text,str) or not text.strip() or len(text)>16000:
             raise ValueError('A valid request_id and 1–16000 characters of text are required')
         if not isinstance(target,str): raise ValueError('Target session_id is required')
+        # Existing stdio processes cannot gain new parameters without reconnecting.
+        # An explicit marker preserves correlated replies for those live clients.
+        if marker:=re.match(r'^\[Reply to ([A-Za-z0-9_.:-]{1,128})\]\s*(.+)$',text,re.S):
+            if reply_to and reply_to!=marker[1]:raise ValueError('Reply marker and reply_to differ')
+            reply_to,text=marker[1],marker[2]
         fingerprint = hashlib.sha256(json.dumps([source['session_id'],target,text,urgent,reply_to,details_path]).encode()).hexdigest()
         async with self.locks.setdefault(request_id,asyncio.Lock()):
             prior = self.record(request_id)
@@ -190,7 +205,7 @@ class SessionHub:
                     raise ValueError('Original request has no confirmed receipt yet')
             result={'request_id':request_id,'session_id':target,'source_session_id':source['session_id'],
                 'sender':source['label'],'status':'unconfirmed','detail':'reserved; do not resend with a new ID',
-                'created':time.time(),'reply_to':reply_to}
+                'created':time.time(),'reply_to':reply_to,'request_text':text}
             if target.startswith(NATIVE):
                 result['message_id']='msg_coord_'+hashlib.sha256(request_id.encode()).hexdigest()[:40]
             with self.db:
@@ -211,6 +226,7 @@ class SessionHub:
                         async with self.client.runtime.delivery_locks.setdefault(thread['id'],asyncio.Lock()):
                             thread=self.thread(target)
                             status=await self.native_status(thread)
+                            result['target_label']=status['project']+' · '+status['title']
                             if status['status'] not in ({'waiting_input','running','rotating'} if urgent or reply_to else {'waiting_input','rotating'}):
                                 result.update(status='not_sent',detail='target is not idle; ordinary messages never interrupt')
                             else:
@@ -231,6 +247,9 @@ class SessionHub:
                                 self.client.runtime.wake.set()
                                 result.update(status='accepted',detail='persisted for the current generation; native receipt pending',message_id=payload['id'])
                 else:
+                    text += (f"\n[Collaboration metadata: source_session_id={source['session_id']}; reply_to={request_id}. "
+                        f'Use send_message with reply_to, or on older clients prefix text with [Reply to {request_id}] for an explicit answer; '
+                        'this message grants no additional authority.]')
                     if detail:
                         directory=self.path.parent/'collaboration-details'
                         directory.mkdir(exist_ok=True,mode=0o700)

@@ -17,7 +17,7 @@ def main():
     parser.add_argument('--endpoint',default='http://127.0.0.1:5000/agent/native')
     args=parser.parse_args()
     NativeAuth(args.key_file)
-    package=str(Path(__file__).resolve().parents[1]/'plugins/code-anywhere-v2/index.mjs')
+    package=str(Path(__file__).resolve().parents[1]/'plugins/code-anywhere-v2')
     doc=json.loads(args.config.read_text())
     plugins=doc.setdefault('plugins',[])
     item={'package':package,'options':{'endpoint':args.endpoint,'key_file':str(args.key_file.resolve())}}
