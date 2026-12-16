@@ -1872,6 +1872,9 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
     other_logs = backends.claude_transcript_offsets(cwd) if backends.get_backend(cwd) == "claude" else None
     if backends.get_backend(cwd) == "codex" and codex_start_offsets is None:
         codex_start_offsets = backends.codex_transcript_offsets()
+    if codex_first_turn:
+        from src.api_server import prepare_pane_binding
+        await prepare_pane_binding(target_pane, cwd, codex_start_offsets)
     await _inject_tmux(target_pane, text)
     if receipt_from:  # 后台确认会话真的收到了这条消息，丢了就提醒（不阻塞后续投递）
         asyncio.create_task(_confirm_delivery(message, target_pane, cwd, text, *receipt_from,

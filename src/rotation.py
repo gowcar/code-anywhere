@@ -101,11 +101,18 @@ async def on_turn_end(session_id: str, cwd: str, topic_id: int | None, pane: str
         return
     keep_going = "继续" in reply.split(DONE_WORD, 1)[1][:10]
     codex_offsets = backends.codex_transcript_offsets() if keep_going and backends.get_backend(cwd) == "codex" else None
+    binding_id = None
+    if codex_offsets is not None:
+        from src.api_server import prepare_pane_binding
+        binding_id = await prepare_pane_binding(pane, cwd, codex_offsets, excluded_sid=session_id)
     ok, detail = await bot.clear_session(cwd)
     state.pop(session_id, None)
     _save(state)
     log.info("[rotation] %s 换新会话 ok=%s %s", session_id[:8], ok, detail)
     if not ok:
+        if binding_id:
+            from src import cli_bindings
+            cli_bindings.finish(binding_id)
         return
     if keep_going:
         await asyncio.sleep(4)   # 等新会话就绪（Claude 的 SessionStart 会注入外脑摘要）

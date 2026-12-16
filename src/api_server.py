@@ -393,6 +393,42 @@ def broadcast_event(session_id: str, event: dict) -> None:
 # Bot 实例引用（启动时设置）
 _bot = None
 _tg_app = None
+_binding_recovery_task: asyncio.Task | None = None
+_binding_wake = asyncio.Event()
+
+
+async def prepare_pane_binding(pane: str, cwd: str, offsets: dict, excluded_sid: str | None = None):
+    """Save the earliest pre-input position before a fresh CLI can write output."""
+    from src import cli_bindings, procinfo
+    pids = await backends.pane_processes(pane, 'codex')
+    if len(pids) != 1 or not (started := procinfo.start_token(pids[0])):
+        return None
+    ident = cli_bindings.prepare(pane, cwd, pids[0], started, offsets, excluded_sid)
+    _binding_wake.set()
+    return ident
+
+
+async def _recover_pending_bindings():
+    from src import cli_bindings
+    for row in cli_bindings.pending():
+        if not projects.get_topic(row['cwd']):
+            continue
+        try:
+            await register_pane_watcher(row['pane'], row['cwd'], attempts=1)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning('[binding] recovery deferred pane=%s error=%s', row['pane'], type(exc).__name__)
+
+
+async def _binding_recovery():
+    while True:
+        _binding_wake.clear()
+        await _recover_pending_bindings()
+        try:
+            await asyncio.wait_for(_binding_wake.wait(), timeout=2)
+        except asyncio.TimeoutError:
+            pass
 
 
 def _spawn_rotation(session_id: str, cwd: str, topic_id, path: str) -> None:
@@ -446,21 +482,32 @@ async def _claude_identity(pane_id: str, cwd: str) -> dict | None:
 
 
 async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str, int] | None = None,
-                                resume_saved: bool = False) -> bool:
+                                resume_saved: bool = False, attempts: int = 10) -> bool:
     if not _bot or not config.CHAT_ID:
         return False
     topic_id = projects.get_topic(cwd)
     if not topic_id:
         return False
     backend = backends.get_backend(cwd)
-    if not await backends.pane_processes(pane_id, backend):
+    pids = await backends.pane_processes(pane_id, backend)
+    if not pids:
         return False
+    from src import cli_bindings, procinfo
+    intent = cli_bindings.get(pane_id, cwd) if backend == 'codex' else None
+    if intent and (intent['pid'] not in pids or procinfo.start_token(intent['pid']) != intent['started']):
+        log.warning('[binding] CLI process changed; preserving unattached cursor pane=%s', pane_id)
+        return False
+    if backend == 'codex' and start_offsets is not None and intent is None:
+        await prepare_pane_binding(pane_id, cwd, start_offsets)
+        intent = cli_bindings.get(pane_id, cwd)
     latest = None
     sid = None
     claude_info = None
-    for _ in range(10):
+    for _ in range(attempts):
         if backend == "codex":
             found = await backends.codex_transcript(pane_id, cwd)
+            if found and intent and found[0] == intent['excluded_sid']:
+                found = None
             if found:
                 sid, path = found
                 latest = Path(path)
@@ -480,7 +527,8 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
             break
         await asyncio.sleep(0.5)
     if not latest or not sid:
-        log.warning("[register_pane] no %s transcript: %s pane=%s", backend, cwd, pane_id)
+        if attempts > 1:
+            log.warning("[register_pane] no %s transcript: %s pane=%s", backend, cwd, pane_id)
         return False
     if backend == "codex":
         backends.remember_codex(cwd, sid)
@@ -488,6 +536,9 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
     existing = _watchers.get(sid)
     if sid in terminal_sessions and existing and not existing.done():
         terminal_sessions[sid]["tmux_pane"] = pane_id
+        if intent and intent['state'] == 'pending':
+            # This watcher was already attached by another registration path.
+            cli_bindings.finish(intent['id'])
         return True
     model = ""
     permission_mode = None
@@ -524,7 +575,15 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
     file_size = latest.stat().st_size if latest.exists() else 0
     start_pos = file_size if start_offsets is None else min(
         start_offsets.get(str(latest.resolve()), 0), file_size)
-    if resume_saved and start_offsets is None:
+    if intent:
+        start_pos = cli_bindings.cursor_for(intent, str(latest), file_size)
+        saved = saved_watch_offset(str(latest), file_size)
+        if saved is not None:
+            start_pos = max(start_pos, saved)
+        if not cli_bindings.bind(intent['id'], sid, str(latest), start_pos):
+            return False
+        save_watch_offset(str(latest), start_pos)
+    elif resume_saved and start_offsets is None:
         saved = saved_watch_offset(str(latest), file_size)
         if saved is not None and saved < file_size:
             log.info("[register_pane] 从上次转发位置补发 %s 字节 sid=%s", file_size - saved, sid)
@@ -634,12 +693,14 @@ def _offsets() -> dict[str, list]:
 
 
 def save_watch_offset(path: str, pos: int) -> None:
+    from src import cli_bindings
     offsets = _offsets()
     offsets[str(Path(path).resolve())] = [pos, time.time()]
     tmp = WATCH_OFFSETS_FILE.with_suffix(".tmp")
     try:
         tmp.write_text(json.dumps(offsets))
         tmp.replace(WATCH_OFFSETS_FILE)
+        cli_bindings.checkpoint(path, pos)
     except OSError:
         log.warning("[watcher] 保存转发位置失败", exc_info=True)
 
@@ -657,7 +718,11 @@ def saved_watch_offset(path: str, file_size: int) -> int | None:
 
 async def stop_watchers() -> None:
     """停服务时先停监听，再关 TG 连接：避免“处理了却发送失败”的消息被当成已转发。"""
+    global _binding_recovery_task
     tasks = list(_watchers.values())
+    if _binding_recovery_task:
+        tasks.append(_binding_recovery_task)
+        _binding_recovery_task = None
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
@@ -745,12 +810,16 @@ async def _watch_transcript(session_id: str, path: str, topic_id: int, chat_id: 
         turn_status.bootstrap(session_id, path, last_pos)
     next_failure_notice = 0.0
     processed_pos = last_pos  # 上一批已完整处理的位置；批中途被取消时不前移
+    binding_complete = False
     try:
         while True:
             await asyncio.sleep(0.5)
             if last_pos != processed_pos:
                 processed_pos = last_pos
                 save_watch_offset(path, processed_pos)
+                if binding_complete:
+                    from src import cli_bindings
+                    cli_bindings.checkpoint(path, processed_pos, complete=True)
             if backend == "codex" and asyncio.get_running_loop().time() >= next_failure_notice:
                 next_failure_notice = asyncio.get_running_loop().time() + 5
                 try:
@@ -825,6 +894,7 @@ async def _watch_transcript(session_id: str, path: str, topic_id: int, chat_id: 
                             from src.bot import start_typing
                             start_typing(_bot, chat_id, topic_id)
                         if current.get("activity") in {"failed", "idle", "interrupted"}:
+                            binding_complete = True
                             from src.bot import stop_typing
                             stop_typing(topic_id)
                         if current.get("activity") == "idle":  # 正常完成才标 👌；失败/中断保持 👀
@@ -1426,6 +1496,7 @@ def create_api_app() -> web.Application:
 
 
 async def start_api_server():
+    global _binding_recovery_task
     app = create_api_app()
     runner = web.AppRunner(app)
     await runner.setup()
@@ -1435,6 +1506,8 @@ async def start_api_server():
 
     # 扫描已经在运行的终端 Claude 会话，补建 watcher
     await _recover_active_sessions()
+    if _binding_recovery_task is None or _binding_recovery_task.done():
+        _binding_recovery_task = asyncio.create_task(_binding_recovery(), name='ca:cli-log-bindings')
 
 
 async def _recover_active_sessions():
