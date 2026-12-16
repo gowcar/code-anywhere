@@ -159,7 +159,7 @@ class ProjectWizard:
                 where = f"{data['node_name']} · " if data.get('node_id') else ''
                 text = (f"项目 {data['name']} 已创建。\n位置：{where}{location}\n"
                         f"请在「{data['name']} · OpenCode」Topic 里开始对话。")
-                markup = InlineKeyboardMarkup([[InlineKeyboardButton('打开 WebUI', url=data['web_url'])]])
+                markup = None
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -464,8 +464,7 @@ This server directory contains connection instructions only.
             key = 'project-welcome:' + job['id']
             if not bridge.sent(key):
                 message = await bot.send_message(chat_id=job['chat_id'], message_thread_id=data['topic_id'],
-                    text=f"{data['name']} 已就绪。\n位置：{data.get('node_name', '服务器')} · {data.get('remote_directory', data['directory'])}\n直接在这里描述需求开始对话。",
-                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('打开 WebUI', url=data['web_url'])]]))
+                    text=f"{data['name']} 已就绪。\n位置：{data.get('node_name', '服务器')} · {data.get('remote_directory', data['directory'])}\n直接在这里描述需求开始对话。后台更换会话后仍在此 Topic 继续。")
                 bridge.mark(key, message.message_id)
             return self.state.save(job, 'done')
         finally:
