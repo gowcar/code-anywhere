@@ -73,7 +73,7 @@ def busy(info):
 
 
 class ThreadRuntime:
-    def __init__(self, client, store, *, brain=None, tick=2.0, prompt_timeout=300, public_url=None):
+    def __init__(self, client, store, *, brain=None, tick=2.0, prompt_timeout=300, public_url=None, native_sessions=False):
         self.client, self.store = client, store
         self.brain = brain or Brain()
         self.tick, self.prompt_timeout = tick, prompt_timeout
@@ -84,6 +84,7 @@ class ThreadRuntime:
         self.delivery_tasks = {}
         self.delivery_locks = {}
         self.public_url = (public_url or getattr(client, 'url', '')).rstrip('/')
+        self.native_sessions = native_sessions
 
     async def start(self):
         self.task = asyncio.create_task(self.run(), name='ca:thread-coordinator')
@@ -225,7 +226,8 @@ class ThreadRuntime:
             new = [m for m in page['data'] if m['id'] not in existing or m['id'] == mid]
             self.store.hide(*(m['id'] for m in new))
             # On restart the completed response may already precede this call.
-            for message in page['data']:
+            prompt_index = next((i for i, m in enumerate(page['data']) if m['id'] == mid), 0)
+            for message in page['data'][:prompt_index]:
                 if message.get('type') != 'assistant' or not message.get('time', {}).get('completed'):
                     continue
                 public = '\n'.join(p.get('text', '') for p in message.get('content', []) if p.get('type') == 'text')
@@ -251,6 +253,12 @@ class ThreadRuntime:
                                                   params={'sessionID': old, 'descendants': 'true', 'status': 'running'})
                 if busy(info) or inbox['data'] or jobs['data'] or info.get('time', {}).get('archived'):
                     return
+                if self.native_sessions:
+                    title = info.get('title') or thread['title']
+                    if title.endswith(' (live)'):
+                        title = title[:-7]
+                    self.store.rename(thread['id'], title)
+                    thread = self.store.by_id(thread['id'])
                 data['settings'] = {k: info[k] for k in ('model', 'agent', 'permissions') if k in info}
                 data['input_watermark'] = self.store.input_watermark(thread['id'])
                 self.store.phase(rid, 'handoff', data=data)
@@ -344,7 +352,7 @@ class ThreadRuntime:
             self.wake.set()  # New input must not wait for predecessor housekeeping.
             phase = 'cleanup'
         if phase == 'cleanup':
-            canonical = thread['canonical_sid']
+            canonical = new if self.native_sessions else thread['canonical_sid']
             live_url = conversation_url(self.public_url, canonical)
             notice = ('This native session has been archived. Continue in the current live conversation '
                       f'{canonical}, available at {live_url}. It is the same long-lived Thread; do not perform project work here. '
@@ -357,6 +365,21 @@ class ThreadRuntime:
                                        'msg_ca_archive_' + rid, '本会话已归档')
             await self.client.request('PATCH', f'/api/session/{old}',
                                       body={'title': thread['title'] + ' (archived)', 'archived': True})
+            if self.native_sessions:
+                await self.client.request('PATCH', f'/api/session/{new}',
+                                          body={'title': thread['title'] + ' (live)'})
+                # Earlier generations must also point at the newest real
+                # Session after subsequent rotations, without a redirect proxy.
+                for generation in self.store.generations(thread['id']):
+                    if generation['state'] != 'archived' or generation['sid'] == old:
+                        continue
+                    await self.client.request('PUT',
+                        f"/api/experimental/session/{generation['sid']}/instructions/entries/{CHECKPOINT_KEY}",
+                        body={'value': notice})
+                    await self.internal_prompt(generation['sid'], notice +
+                        '\nReply only: 本会话已归档，请到最新会话继续交谈。 ' +
+                        f'[打开当前会话]({live_url})',
+                        'msg_ca_archive_' + rid + '_' + str(generation['generation']), '本会话已归档')
             if (data.get('continue_work') and
                     not self.store.user_input_after(thread['id'], data.get('input_watermark', 0))):
                 mid = 'msg_ca_continue_' + rid

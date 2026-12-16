@@ -41,6 +41,15 @@ class TopicSync:
     async def sync_thread(self, thread):
         sid, tid = thread['canonical_sid'], thread['id']
         if any(t['session_id'] == sid for t in self.store.threads()):
+            active = thread.get('active_sid', sid)
+            key = f'thread-generation:{tid}:{active}'
+            if active != sid and not self.store.sent(key):
+                info = await self.client.session(sid)
+                if not info.get('time', {}).get('archived'):
+                    bound = next(t for t in self.store.threads() if t['session_id'] == sid)
+                    message = await self.bot.send_message(chat_id=bound['chat_id'], message_thread_id=bound['topic_id'],
+                        text='已切换新会话。继续在此 Topic 聊天即可。')
+                    self.store.mark(key, message.message_id)
             return
         info = await self.client.session(sid)
         # The wizard owns its Topic and must finish model readiness first.

@@ -58,6 +58,7 @@ class ThreadStore:
             );
             CREATE TABLE IF NOT EXISTS thread_hidden_messages (id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS thread_message_owners (id TEXT PRIMARY KEY, sid TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS thread_retired (thread_id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS thread_settings (
                 thread_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
                 revision INTEGER NOT NULL, PRIMARY KEY(thread_id,key)
@@ -68,7 +69,15 @@ class ThreadStore:
         self.db.close()
 
     def all(self):
-        return [dict(r) for r in self.db.execute('SELECT * FROM logical_threads ORDER BY created')]
+        return [dict(r) for r in self.db.execute('''SELECT * FROM logical_threads
+            WHERE id NOT IN (SELECT thread_id FROM thread_retired) ORDER BY created''')]
+
+    def retire(self, thread_id):
+        """Stop automation for an explicitly cleaned test Thread; keep history."""
+        with self.db:
+            self.db.execute('INSERT OR IGNORE INTO thread_retired VALUES (?)', (thread_id,))
+            self.db.execute("UPDATE thread_inputs SET state='cancelled' WHERE thread_id=? AND state='pending'", (thread_id,))
+            self.db.execute("UPDATE thread_rotations SET phase='cancelled' WHERE thread_id=? AND phase NOT IN ('done','cancelled')", (thread_id,))
 
     def by_id(self, thread_id):
         row = self.db.execute('SELECT * FROM logical_threads WHERE id=?', (thread_id,)).fetchone()

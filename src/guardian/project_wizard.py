@@ -421,7 +421,11 @@ This server directory contains connection instructions only.
             job = self.state.save(job, 'folder', directory=directory, permissions=permissions,
                                   session_id='ses_project_' + job['id'])
         password = Path(config['password_file']).read_text().strip()
-        async with self.client_factory(config['url'], password) as client:
+        client = self.client_factory(config['url'], password)
+        if thread_config := config.get('threads_config'):
+            from src.opencode.thread_client import ThreadClient
+            client = ThreadClient.configured(config['url'], password, json.loads(Path(thread_config).read_text()))
+        async with client:
             data = job['data']
             if job['state'] == 'folder':
                 await client.create_session(data['session_id'], data['directory'], data['name'],

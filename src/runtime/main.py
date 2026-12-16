@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from pathlib import Path
 import signal
@@ -32,9 +33,13 @@ async def run() -> None:
         from src.opencode.store import Store
 
         password = Path(os.environ["CODE_ANYWHERE_OPENCODE_PASSWORD_FILE"]).read_text().strip()
+        client = OpenCodeClient(os.environ["CODE_ANYWHERE_OPENCODE_URL"], password)
+        if thread_config := os.getenv('CODE_ANYWHERE_OPENCODE_THREADS_CONFIG'):
+            from src.opencode.thread_client import ThreadClient
+            client = ThreadClient.configured(client.url, password, json.loads(Path(thread_config).read_text()), run=True)
         opencode = Bridge(
             app.bot,
-            OpenCodeClient(os.environ["CODE_ANYWHERE_OPENCODE_URL"], password),
+            client,
             Store(Path(os.environ["CODE_ANYWHERE_OPENCODE_STATE"])),
             config.ALLOWED_USERS,
             public_url=os.getenv("CODE_ANYWHERE_OPENCODE_PUBLIC_URL", ""),
