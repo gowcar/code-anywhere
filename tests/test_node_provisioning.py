@@ -155,13 +155,42 @@ class OfflineTests(unittest.IsolatedAsyncioTestCase):
                                   'capabilities': ['node.info', 'fs.read', 'fs.write']}}})
             connection = NodeConnection(path)
             for method, params, uncertain in [('fs.read', {'path': root + '/x'}, False),
-                                              ('fs.write', {'path': root + '/x', 'content': 'no replay'}, True)]:
+                                              ('fs.write', {'path': root + '/x', 'content': 'no replay'}, False)]:
                 with self.assertRaises(NodeUnavailable) as failure:
                     await connection.call(method, params)
                 self.assertEqual(failure.exception.uncertain, uncertain)
                 self.assertIn('work-mac', str(failure.exception))
                 self.assertIn('结果待确认' if uncertain else '不在线', str(failure.exception))
             self.assertFalse((Path(root) / 'x').exists())
+
+    async def test_disconnect_after_write_dispatch_is_reported_as_unconfirmed_without_replay(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/'node.json'
+            private_json(path, {'node_id':'work-mac','project_id':'p','ssh_command':['ssh','mac'],
+                'projects':{'p':{'enabled':True,'secret':'s'*48,'roots':[root],
+                                 'capabilities':['node.info','fs.write']}}})
+            class Process:
+                returncode = None
+                writes = []
+                def __init__(self):
+                    self.stdin = self
+                    self.stdout = self
+                def write(self, raw): self.writes.append(json.loads(raw))
+                async def drain(self): pass
+                async def readline(self):
+                    request=self.writes[-1]
+                    if request['method']=='node.info':
+                        return (json.dumps({'id':request['id'],'result':{'node_id':'work-mac'}})+'\n').encode()
+                    return b''
+                def kill(self): self.returncode=-9
+                async def wait(self): return self.returncode
+            process=Process()
+            with patch('src.node_agent.proxy.asyncio.create_subprocess_exec',AsyncMock(return_value=process)):
+                with self.assertRaises(NodeUnavailable) as failure:
+                    await NodeConnection(path).call('fs.write',{'path':root+'/x','content':'once'})
+            self.assertTrue(failure.exception.uncertain)
+            self.assertEqual([x['method'] for x in process.writes],['node.info','fs.write'])
+            self.assertIn('结果待确认',str(failure.exception))
 
     async def test_registration_rechecks_existing_device_before_any_remote_mutation(self):
         with tempfile.TemporaryDirectory() as root:

@@ -311,7 +311,10 @@ def handle(request):
         info = inspect(request)
         if request.get('identity') and info['identity'] != request['identity']:
             raise Failure('identity')
-        return {**info, 'ready': health()}
+        try:
+            return {**info, 'ready': health()}
+        except (OSError, ValueError):
+            raise Failure('service')
     if action not in {'register', 'create_project'}:
         raise Failure('invalid')
     lock = Path.home() / '.local/state/code-anywhere/node-provision.lock'

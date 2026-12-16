@@ -58,6 +58,19 @@ class Provisioner:
     async def inspect(self, host, workspace='~/workspace'):
         return await self.runner(host, {'action': 'inspect', 'workspace_root': workspace})
 
+    def publish_local(self, revision=None, files=None):
+        if revision is None or files is None:
+            revision, files = self.bundle()
+        release = self.registry.path.parent / 'node-releases' / revision
+        for name, item in files.items():
+            path = release / name
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if path.exists() and path.read_text() != item['data']:
+                raise NodeProvisionError('identity')
+            path.write_text(item['data'])
+            path.chmod(0o600)
+        return release
+
     async def register(self, data, operation_id):
         existing = self.registry.get(data['id'])
         if existing and existing.get('registered') and any(existing[k] != data[k] for k in ('identity', 'home', 'ssh_host')):
@@ -69,14 +82,7 @@ class Provisioner:
         if (reply['identity'] != data['identity'] or reply['node_id'] != data['id']
                 or reply['ready'].get('node_id') != data['id'] or reply['workspace_root'] != data['workspace_root']):
             raise NodeProvisionError('identity')
-        release = self.registry.path.parent / 'node-releases' / revision
-        for name, item in files.items():
-            path = release / name
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            if path.exists() and path.read_text() != item['data']:
-                raise NodeProvisionError('identity')
-            path.write_text(item['data'])
-            path.chmod(0o600)
+        release = self.publish_local(revision, files)
         node = {k: data[k] for k in ('id', 'name', 'ssh_host', 'identity', 'home', 'workspace_root')}
         node.update(registered=True, system=reply['system'], shell_sandbox=reply['shell_sandbox'],
                     remote_release=reply['release'], remote_python=reply['python'], socket=reply['socket'],

@@ -7,7 +7,7 @@ from contextlib import suppress
 
 from src.stdio_mcp import StdioMCP
 from .policy import MAX_FRAME, grant, load_config, require, scoped_path, signed
-from .errors import NodeUnavailable
+from .errors import NodeProvisionError, NodeUnavailable
 
 
 class NodeConnection:
@@ -35,6 +35,10 @@ class NodeConnection:
             scoped_path(value, params["path"])
         if method in {"shell.start", "usb.inspect"}:
             scoped_path(value, params.get("cwd", value["roots"][0]))
+        if method in {'fs.write', 'shell.start', 'job.cancel', 'usb.inspect'}:
+            # Fail a known outage before dispatching any side effect. A later
+            # disconnect still has an uncertain outcome and is never replayed.
+            await self.call('node.info')
         message = signed(project, method, params, value["secret"])
         raw = json.dumps(message).encode() + b"\n"
         if len(raw) > MAX_FRAME:
@@ -58,6 +62,8 @@ class NodeConnection:
                     raise ConnectionError("Unexpected node response")
                 if "error" in reply:
                     raise RuntimeError("Node refused the request: " + str(reply["error"]))
+                if method == 'node.info' and reply.get('result', {}).get('node_id') != config.get('node_id'):
+                    raise NodeProvisionError('identity')
                 return reply["result"]
             except (OSError, ValueError, ConnectionError, asyncio.TimeoutError):
                 await self.close()
