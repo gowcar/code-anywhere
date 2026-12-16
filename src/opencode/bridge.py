@@ -104,14 +104,22 @@ class Bridge:
             await self.text(thread, text, key)
         self.buffers.pop((thread["session_id"], message_id, ordinal), None)
 
+    async def echo_user(self, thread, message):
+        # Inbox delivery also covers compaction/control records. They have no
+        # user text and must never become an emoji-only Telegram message.
+        text = message.get('text') or ''
+        if (message.get('type') != 'user' or not text.strip()
+                or self.store.is_own_input(message['id'])
+                or (message.get('metadata') or {}).get('code_anywhere_internal')):
+            return
+        await self.text(thread, '👤 ' + text, f"{thread['session_id']}:{message['id']}:user")
+
     async def reconcile(self, thread):
         # Subscribe first, then reconcile. Durable receipts remove overlap between
         # HTTP history and queued live events, including text completed offline.
         async for message in self.client.messages(thread["session_id"]):
             if message["type"] == "user":
-                if not self.store.is_own_input(message["id"]):
-                    await self.text(thread, "👤 " + message.get("text", ""),
-                                     f"{thread['session_id']}:{message['id']}:user")
+                await self.echo_user(thread, message)
             elif message["type"] == "assistant":
                 # Running snapshots overlap queued volatile deltas, so only
                 # completed text is reconciled into persistent output.
@@ -207,7 +215,7 @@ class Bridge:
             elif kind == "session.inbox.delivered":
                 if not self.store.is_own_input(data["inboxID"]):
                     message = (await self.client.request("GET", f"/api/session/{sid}/message/{data['inboxID']}"))["data"]
-                    await self.text(thread, "👤 " + message.get("text", ""), f"{sid}:{message['id']}:user")
+                    await self.echo_user(thread, message)
             elif kind == "permission.asked":
                 await self.offer_permission(thread, data)
             elif kind == "form.created":

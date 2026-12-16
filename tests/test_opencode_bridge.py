@@ -56,6 +56,29 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.bot.send_message.assert_not_awaited()
         self.assertEqual(self.bridge.drafts.turns, {})
 
+    async def test_compaction_delivery_and_empty_user_records_do_not_send_avatar_only_messages(self):
+        records = [
+            {'id': 'msg_compact', 'type': 'compaction', 'status': 'completed'},
+            {'id': 'msg_empty', 'type': 'user', 'text': ' \n'},
+            {'id': 'msg_internal', 'type': 'user', 'text': 'private handoff',
+             'metadata': {'code_anywhere_internal': True}},
+            {'id': 'msg_web', 'type': 'user', 'text': 'Actual WebUI question'},
+        ]
+        for record in records:
+            self.client.request.return_value = {'data': record}
+            await self.event('session.inbox.delivered', inboxID=record['id'])
+        self.bot.send_message.assert_awaited_once()
+        self.assertEqual(self.bot.send_message.await_args.kwargs['text'], '👤 Actual WebUI question')
+
+        async def history(sid):
+            for record in records:
+                yield record
+
+        self.client.messages = history
+        self.client.request.return_value = {'data': []}
+        await self.bridge.reconcile(self.thread)
+        self.bot.send_message.assert_awaited_once()
+
     async def test_reconnect_reconciles_offline_reply_without_duplicate(self):
         async def history(sid):
             yield {"id": "msg_answer", "type": "assistant", "time": {"completed": 1},
