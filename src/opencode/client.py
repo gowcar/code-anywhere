@@ -63,12 +63,14 @@ class OpenCodeClient:
     async def info(self):
         return await self.request("GET", "/api/info")
 
-    async def create_session(self, session_id, directory, title, *, model=None, metadata=None):
+    async def create_session(self, session_id, directory, title, *, model=None, metadata=None, permissions=None):
         body = {"id": session_id, "location": {"directory": directory}, "title": title}
         if model:
             body["model"] = model
         if metadata:
             body["metadata"] = metadata
+        if permissions is not None:
+            body['permissions'] = permissions
         return (await self.request("POST", "/api/session", body=body))["data"]
 
     async def session(self, session_id):

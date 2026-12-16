@@ -19,6 +19,8 @@ from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, CommandHa
 from src.opencode.client import OpenCodeClient
 from src.opencode.store import Store
 from src.opencode.thread_store import conversation_url
+from src.node_agent.provision import Provisioner
+from src.node_agent.errors import NodeUnavailable, NodeProvisionError
 
 log = logging.getLogger(__name__)
 
@@ -70,22 +72,25 @@ class WizardState:
         finally:
             db.close()
 
-    def create(self, chat, topic, user):
+    def create(self, chat, topic, user, *, state='name', data=None):
         wid = uuid.uuid4().hex
         db = self.connection()
         try:
             with db:
                 db.execute('INSERT INTO project_wizards VALUES (?,?,?,?,?,?,?)',
-                           (wid, chat, topic, user, 'name', '{}', time.time()))
+                           (wid, chat, topic, user, state, json.dumps(data or {}), time.time()))
         finally:
             db.close()
         return self.get(wid)
 
     def resumable(self):
+        return self.in_states(['creating', 'remote_ready', 'folder', 'session', 'thread', 'topic'])
+
+    def in_states(self, states):
         db = self.connection()
         try:
             return [self.get(row['id']) for row in db.execute(
-                "SELECT id FROM project_wizards WHERE state IN ('creating','folder','session','thread','topic')")]
+                'SELECT id FROM project_wizards WHERE state IN (' + ','.join('?' for _ in states) + ')', states)]
         finally:
             db.close()
 
@@ -101,11 +106,15 @@ class WizardState:
 
 
 class ProjectWizard:
-    def __init__(self, config_path, state_path, *, allowed_users, guardian_topic, client_factory=OpenCodeClient):
+    def __init__(self, config_path, state_path, *, allowed_users, guardian_topic, client_factory=OpenCodeClient, nodes=None):
         self.config_path = Path(config_path)
         self.state = WizardState(state_path)
         self.allowed_users, self.guardian_topic = allowed_users, guardian_topic
         self.client_factory = client_factory
+        if nodes is None:
+            from src.node_agent.registry import NodeRegistry
+            nodes = Provisioner(NodeRegistry(self.config_path.parent / 'node-registry.json'))
+        self.nodes = nodes
         self.locks = {}
         self.tasks = {}
 
@@ -131,6 +140,10 @@ class ProjectWizard:
                 await before_close(application)
 
         app.post_init, app.post_shutdown = resume, close
+        from .node_wizard import NodeWizard
+        self.node_wizard = NodeWizard(self.state, self.nodes, allowed_users=self.allowed_users,
+                                      guardian_topic=self.guardian_topic, projects=self)
+        self.node_wizard.install(app)
 
     def launch(self, bot, job, message=None):
         task = self.tasks.get(job['id'])
@@ -142,7 +155,9 @@ class ProjectWizard:
             try:
                 job = await self.create(bot, self.state.get(job['id']))
                 data = job['data']
-                text = (f"项目 {data['name']} 已创建。\n目录：{data['directory']}\n"
+                location = data.get('remote_directory', data['directory'])
+                where = f"{data['node_name']} · " if data.get('node_id') else ''
+                text = (f"项目 {data['name']} 已创建。\n位置：{where}{location}\n"
                         f"请在「{data['name']} · OpenCode」Topic 里开始对话。")
                 markup = InlineKeyboardMarkup([[InlineKeyboardButton('打开 WebUI', url=data['web_url'])]])
             except asyncio.CancelledError:
@@ -150,10 +165,17 @@ class ProjectWizard:
             except Exception as exc:
                 log.warning('Project creation paused job=%s error=%s', job['id'], type(exc).__name__)
                 job = self.state.get(job['id'])
-                if isinstance(exc, FileExistsError):
-                    text = '同名目录已经存在，未改动已有项目。请修改项目名称后重试。'
-                    job = self.state.save(job, 'confirm')
-                    markup = self.keyboard(job, ('修改名称', 'rename'), ('取消', 'cancel'))
+                if isinstance(exc, FileExistsError) or isinstance(exc, NodeProvisionError) and exc.code == 'exists':
+                    if job['state'] == 'remote_ready':
+                        text = '远程项目已创建并保留，服务器连接目录发生冲突。请在 Guardian 中检查，未覆盖任何已有目录。'
+                        markup = self.keyboard(job, ('继续创建', 'create'))
+                    else:
+                        text = '同名目录已经存在，未改动已有项目。请修改项目名称后重试。'
+                        job = self.state.save(job, 'confirm')
+                        markup = self.keyboard(job, ('修改名称', 'rename'), ('取消', 'cancel'))
+                elif isinstance(exc, (NodeUnavailable, NodeProvisionError)):
+                    text = str(exc) + '\n创建步骤已保存，可在节点恢复后点击继续创建。'
+                    markup = self.keyboard(job, ('继续创建', 'create'))
                 else:
                     text = '创建尚未完成，已完成的步骤和数据已保留。'
                     text += (' Telegram Topic 结果待确认，已停止重复创建；请在 Guardian 中请求检查。'
@@ -179,31 +201,52 @@ class ProjectWizard:
 
     @staticmethod
     def keyboard(job, *buttons):
-        return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"newp:{job['id']}:{action}")
-                                      for label, action in buttons]])
+        return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=f"newp:{job['id']}:{action}")]
+                                      for label, action in buttons])
 
     async def start(self, update, context):
         if not self.permitted(update):
             return
         m = update.effective_message
         job = self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id)
+        if job and job['data'].get('kind') == 'node':
+            await m.reply_text('正在注册节点，请用 /nodes 继续，或 /cancel 取消后再新建项目。')
+            raise ApplicationHandlerStop
         if not job:
-            job = self.state.create(m.chat_id, m.message_thread_id, update.effective_user.id)
-        if job['state'] == 'name' and getattr(context, 'args', None):
+            job = self.state.create(m.chat_id, m.message_thread_id, update.effective_user.id, state='location')
+        if job['state'] in {'name', 'location'} and getattr(context, 'args', None):
             name = ' '.join(context.args)
             if valid_name(name):
-                job = self.state.save(job, 'confirm', name=name)
+                job = self.state.save(job, job['state'], name=name)
+                if job['state'] == 'name':
+                    job = self.state.save(job, 'confirm')
         await self.present(m, job)
         raise ApplicationHandlerStop
 
     async def present(self, message, job):
-        if job['state'] == 'name':
+        if job['state'] == 'location':
+            import hashlib
+            nodes = [n for n in self.nodes.registry.all() if n.get('registered')]
+            choices = {hashlib.sha256(n['id'].encode()).hexdigest()[:10]: n['id'] for n in nodes}
+            job = self.state.save(job, 'location', node_choices=choices)
+            buttons = [('服务器 · ~/workspace', 'local')]
+            buttons.extend((n['name'], 'n_' + key) for key, nid in choices.items()
+                           for n in nodes if n['id'] == nid)
+            buttons.append(('取消', 'cancel'))
+            await message.reply_text('新建项目：请选择创建位置。\n远程节点可在 /nodes 注册和检查。',
+                                     reply_markup=self.keyboard(job, *buttons))
+        elif job['state'] == 'name':
             root = self.config()['workspace_root']
-            await message.reply_text(f'新建项目\n默认根目录：{root}\n\n请输入项目名称，目录会自动创建。',
+            node = self.nodes.registry.get(job['data']['node_id']) if job['data'].get('node_id') else None
+            where = node['name'] + ' · ' + node['workspace_root'] if node else root
+            await message.reply_text(f'新建项目\n位置：{where}\n\n请输入项目名称，目录会自动创建。',
                                      reply_markup=self.keyboard(job, ('取消', 'cancel')))
         elif job['state'] == 'confirm':
             root = self.config()['workspace_root']
-            await message.reply_text(f"项目：{job['data']['name']}\n目录：{Path(root) / job['data']['name']}\n\n"
+            node = self.nodes.registry.get(job['data']['node_id']) if job['data'].get('node_id') else None
+            where = node['name'] + ' · ' + str(Path(node['workspace_root']) / job['data']['name']) if node else str(Path(root) / job['data']['name'])
+            permissions = ('\n将仅授权该项目目录的文件读写' + ('和受限命令。' if node['shell_sandbox'] else '；此节点未启用受限命令。')) if node else ''
+            await message.reply_text(f"项目：{job['data']['name']}\n位置：{where}{permissions}\n\n"
                 '将初始化外脑、创建会话和长期 Thread，并建立项目 TG Topic。',
                 reply_markup=self.keyboard(job, ('创建项目', 'create'), ('修改名称', 'rename'), ('取消', 'cancel')))
         elif job['state'] == 'topic_unknown':
@@ -219,7 +262,7 @@ class ProjectWizard:
             return
         m = update.effective_message
         job = self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id)
-        if not job or job['state'] != 'name':
+        if not job or job['data'].get('kind') == 'node' or job['state'] != 'name':
             return
         if not valid_name(m.text):
             await m.reply_text('项目名请用字母、中文或数字开头，可包含空格、短横线、下划线和点，不能包含路径分隔符。')
@@ -233,7 +276,7 @@ class ProjectWizard:
             return
         m = update.effective_message
         if job := self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id):
-            if job['state'] in {'name', 'confirm'}:
+            if job['state'] in {'location', 'name', 'confirm'}:
                 self.state.save(job, 'cancelled')
                 await m.reply_text('已取消，未创建项目。')
             else:
@@ -250,14 +293,25 @@ class ProjectWizard:
             await query.answer('这个操作不属于当前用户。')
             raise ApplicationHandlerStop
         await query.answer()
+        running = self.tasks.get(wid)
+        if running and not running.done():
+            await query.message.reply_text('项目仍在创建，完成后会通知你；已完成的步骤会保留。')
+            raise ApplicationHandlerStop
         async with self.locks.setdefault(wid, asyncio.Lock()):
             job = self.state.get(wid)
-            if action == 'cancel' and job['state'] in {'name', 'confirm'}:
+            if action == 'cancel' and job['state'] in {'location', 'name', 'confirm'}:
                 self.state.save(job, 'cancelled')
                 await query.edit_message_text('已取消，未创建项目。')
             elif action == 'rename' and job['state'] in {'name', 'confirm'}:
                 await self.present(query.message, self.state.save(job, 'name'))
-            elif action == 'create' and job['state'] not in {'name', 'cancelled', 'topic_unknown', 'done'}:
+            elif job['state'] == 'location' and (action == 'local' or action.startswith('n_')):
+                node_id = job['data'].get('node_choices', {}).get(action[2:]) if action != 'local' else None
+                if action != 'local' and not node_id:
+                    await query.message.reply_text('节点选择已过期，请重新发送 /new。')
+                else:
+                    job = self.state.save(job, 'confirm' if job['data'].get('name') else 'name', node_id=node_id)
+                    await self.present(query.message, job)
+            elif action == 'create' and job['state'] not in {'location', 'name', 'cancelled', 'topic_unknown', 'done'}:
                 if job['state'] == 'confirm':
                     job = self.state.save(job, 'creating')
                 self.launch(context.bot, job, query.message)
@@ -295,19 +349,76 @@ class ProjectWizard:
         rename_new_directory(temporary, path)
         return str(path)
 
+    def remote_folder(self, job, root, remote):
+        from src.node_agent.manage import attach
+        root = Path(root) / 'node-projects' / remote['node_id']
+        root.mkdir(parents=True, exist_ok=True)
+        target = root / job['data']['name']
+        temporary = root / ('.ca-new-' + job['id'])
+        marker = '.code-anywhere-project'
+        if target.exists():
+            if target.is_symlink() or not (target / marker).is_file() or (target / marker).read_text() != job['id']:
+                raise FileExistsError('Server context directory already exists')
+            config = json.loads((target / 'opencode.json').read_text())
+            return str(target), config['permissions']
+        if temporary.is_symlink():
+            raise PermissionError('Invalid project context staging directory')
+        temporary.mkdir(exist_ok=True, mode=0o700)
+        (temporary / marker).write_text(job['id'])
+        (temporary / 'AGENTS.md').write_text(f'''# {job['data']['name']} — remote Node project
+
+The source files and authoritative recon live on Node {remote['node_name']} ({remote['node_id']}).
+Remote project directory: {remote['remote_directory']}.
+This server directory contains connection instructions only.
+
+- Use this Node's MCP tools for every project file read/write, search and command.
+- Before file work, read remote AGENTS.md and recon/PROGRESS.md with the Node tools.
+- Ordinary conversation can continue without accessing project files while the Node is offline.
+- If Node tools report offline, explicitly say that the Node is offline and remote files cannot be accessed.
+- Never fall back to server files, local tools or a second server-side recon.
+- Never claim to have read or changed unavailable files. An interrupted write may have an unknown outcome;
+  report it as unconfirmed and never automatically repeat the write or command.
+- Project grants remain independent of sessions and client auto-approval preferences.
+''')
+        attached = attach(temporary, remote['node_config'])
+        path = temporary / 'opencode.json'
+        data = json.loads(path.read_text())
+        data['permissions'] = [
+            {'action': '*', 'resource': '*', 'effect': 'ask'},
+            {'action': attached['mcp_name'] + '_*', 'resource': '*', 'effect': 'allow'},
+            *({'action': action, 'resource': '*', 'effect': 'deny'} for action in
+              ['shell', 'execute', 'read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'subagent']),
+        ]
+        path.write_text(json.dumps(data, indent=2) + '\n')
+        path.chmod(0o600)
+        rename_new_directory(temporary, target)
+        return str(target), data['permissions']
+
     async def create(self, bot, job):
         if job['state'] == 'done':
             return job
+        if not valid_name(job['data'].get('name')):
+            raise ValueError('Invalid project name')
         config = self.config()
         if job['state'] in {'confirm', 'creating'}:
-            directory = self.folder(job, config['workspace_root'])
-            job = self.state.save(job, 'folder', directory=directory, session_id='ses_project_' + job['id'])
+            if job['data'].get('node_id'):
+                remote = await self.nodes.create_project(job['data']['node_id'], job['data']['name'], job['id'])
+                job = self.state.save(job, 'remote_ready', **remote)
+            else:
+                directory = self.folder(job, config['workspace_root'])
+                job = self.state.save(job, 'folder', directory=directory, session_id='ses_project_' + job['id'])
+        if job['state'] == 'remote_ready':
+            directory, permissions = self.remote_folder(job, config['workspace_root'], job['data'])
+            job = self.state.save(job, 'folder', directory=directory, permissions=permissions,
+                                  session_id='ses_project_' + job['id'])
         password = Path(config['password_file']).read_text().strip()
         async with self.client_factory(config['url'], password) as client:
             data = job['data']
             if job['state'] == 'folder':
                 await client.create_session(data['session_id'], data['directory'], data['name'],
-                    metadata={'code_anywhere_project_wizard': job['id']})
+                    metadata={'code_anywhere_project_wizard': job['id'], **({'code_anywhere_node': {
+                        'node': data['node_id'], 'project': data['project_id'], 'source_directory': data['remote_directory']}}
+                        if data.get('node_id') else {})}, **({'permissions': data['permissions']} if data.get('node_id') else {}))
                 info = await client.session(data['session_id'])
                 if info['location']['directory'] != data['directory']:
                     raise RuntimeError('New project session location mismatch')
@@ -319,7 +430,7 @@ class ProjectWizard:
                 job = self.state.save(job, 'session')
             if job['state'] == 'session':
                 thread = (await client.request('POST', '/ca/threads', body={'session_id': data['session_id'],
-                    'brain': {'path': str(Path(data['directory']) / 'recon/PROGRESS.md')}}))['data']
+                    'brain': data.get('brain') or {'path': str(Path(data['directory']) / 'recon/PROGRESS.md')}}))['data']
                 job = self.state.save(job, 'thread', logical_thread_id=thread['id'],
                     web_url=conversation_url(config['public_url'], data['session_id']))
         data = job['data']
@@ -344,7 +455,7 @@ class ProjectWizard:
             key = 'project-welcome:' + job['id']
             if not bridge.sent(key):
                 message = await bot.send_message(chat_id=job['chat_id'], message_thread_id=data['topic_id'],
-                    text=f"{data['name']} 已就绪。\n目录：{data['directory']}\n直接在这里描述需求开始对话。",
+                    text=f"{data['name']} 已就绪。\n位置：{data.get('node_name', '服务器')} · {data.get('remote_directory', data['directory'])}\n直接在这里描述需求开始对话。",
                     reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton('打开 WebUI', url=data['web_url'])]]))
                 bridge.mark(key, message.message_id)
             return self.state.save(job, 'done')

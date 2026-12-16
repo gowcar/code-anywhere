@@ -2138,6 +2138,7 @@ def create_app(
             BotCommand("vnc", "打开共享浏览器的远程画面（看 Agent 在干什么、提前登录网站）"),
             BotCommand("clear", "清空当前会话上下文（外脑会接续进度）"),
             BotCommand("new", "新建项目：Guardian 支持 /new 交互向导"),
+            BotCommand("nodes", "Guardian：注册、配置和检查远程节点"),
             BotCommand("projects", "项目列表"),
             BotCommand("sessions", "历史会话"),
             BotCommand("status", "活跃会话"),
