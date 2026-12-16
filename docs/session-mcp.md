@@ -1,6 +1,6 @@
 # 本机会话通信 MCP
 
-服务针对这台 Linux 主机上 tmux 内正在运行的 Codex / Claude CLI。
+服务发现这台主机上 tmux 中的 Codex / Claude CLI，以及已接入 Code Anywhere v2 的原生 OpenCode 长期 Thread；原生入口和来源验证见 [NATIVE-COLLABORATION.md](NATIVE-COLLABORATION.md)。
 它按真实进程发现会话，不依赖 Telegram 绑定，同一工程多个会话分别列出。
 MCP 使用 stdio；底层由现有 code-anywhere 服务的 localhost HTTP 接口处理。
 
@@ -30,7 +30,7 @@ MCP 本身无需独立守护进程；由客户端启动。Linux 上 HTTP 服务�
 
 * `list_sessions()`：返回 session_id、原生会话 ID（可确认时）、项目和完整目录、
   引擎、公开对话末尾的短摘录、最近活动时间。摘要是摘录，不额外调用模型。
-* `send_message(session_id, text, request_id)`：向指定空闲会话发送文本，
+* `send_message(session_id, text, request_id, reply_to?, details_path?)`：向指定空闲会话发送文本，
   附带请求编号和自动识别的发送方项目名。使用列表返回的 session_id，不用项目名猜测目标。
   来源按 MCP 的 CLI 祖先进程 PID/启动时间匹配活会话；旧 sender 参数保留但不再采用。
   同项目有多个会话时追加引擎/终端编号；不能识别来源或发送给自己时拒绝投递。
@@ -84,3 +84,6 @@ curl -s http://127.0.0.1:5000/agent/sessions
 ```
 
 2026-10-08 验证：67 项自动化测试通过，真实 stdio 客户端完成初始化和三个工具发现，列出 6 个活会话并读到 apex 最近助手回复。投递/去重/迟到回执/目标替换通过隔离测试；没有向真实业务会话发送测试消息。
+
+
+原生目标使用稳定的 `opencode:<Thread ID>`；同项目多个会话各自选择，不随轮换改目标。显式 `reply_to` 关联答案，`details_path` 传递发送方项目 Markdown 内容快照；旧 stdio 客户端可用 `[Reply to ID]`、`[Details: /absolute/file.md]` 前缀而无需重启 Agent。`accepted`、`received`、`replied` 和回信投递状态分别报告，不能以普通最近输出认定完成。Guardian `/manage` 可查看协作回执。

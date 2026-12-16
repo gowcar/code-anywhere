@@ -1,6 +1,6 @@
 # Code Anywhere v2：Telegram 内的个人管理入口
 
-状态：2026-12-16 方案；功能状态逐项列出，不表示本页菜单已实现。
+状态：2026-12-17 已实现 /manage 核心首页、节点完整维护、项目 memory 及原生/CLI 协作；下方完整对象菜单仍包含后续设计。当前可用菜单与验证见 [NATIVE-COLLABORATION.md](NATIVE-COLLABORATION.md)，个人 Connector 仍为方案。
 
 ## 产品方向
 
@@ -83,8 +83,8 @@ OpenCode 工具由共享引擎进程启动，不能沿用“找 Codex/Claude 祖
 
 - 已有：Guardian 独立 Worker；/new、/nodes 初版；Thread→active Session 路由、受控交接；
   CLI local-sessions 的发现、request_id 去重、接收回执、反馈查询；本轮修复的 /stop/中断键盘。
-- 缺口：统一 /manage 首页和详情导航；节点完整维护/首次接入；个人连接管理；可管理的经验记忆；
-  原生 OpenCode 与 CLI 的双向跨会话发现、可信来源和关联回复；跨设备详情文件传递。
+- 已补齐：/manage 核心首页和对象导航；节点完整维护/首次接入；可管理的经验记忆；原生/CLI 双向发现与投递、真实工具来源验证、显式关联回复及跨设备 Markdown 内容快照。
+- 后续设计：个人连接账号管理、全部规划中的项目/会话 CRUD，以及按真实使用继续扩充管理入口；不能把本页全部示意按钮当成交付。
 - 不能把现有 CLI MCP 文档或 Thread 数据库等同于上述原生互通已经完成。
 
 ## 实施顺序与独立验收

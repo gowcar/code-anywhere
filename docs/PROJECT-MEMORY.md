@@ -25,7 +25,7 @@ python3 -m src.project_memory --project /absolute/project export
 
 Guardian `/memory` 先选择项目，再按候选/启用/停用列表查看。详情显示适用场景、做法、验证、来源、版本和修订次数；可逐字段纠正，填写原因后保存，也能启用/停用或导出完整历史。新增经验经过标题、场景、做法、验证、来源和预览确认，先保存为候选。`/cancel` 退出；重开 `/memory` 接续未完成步骤。其他向导不会捕获记忆输入，过期版本和其他用户的确认不会覆盖内容。
 
-新 `/new` 项目自动附加固定项目范围的 `project_memory` MCP：`search_memory`、`get_memory`、`propose_memory`、`revise_memory`。搜索只返回 active，提炼保存默认 candidate；原生模型已实际调用搜索并返回真实内容及记忆 ID。新项目协约也包含按场景读取记忆的说明。已有项目可从 Guardian 管理同一文件；本次不强制改写所有正在工作的已有项目 MCP 配置。现有原生 Session 不会被伪称已自动注入启动摘要；独立原生插件仍可补每回合刷新。
+新 `/new` 项目自动附加固定项目范围的 `project_memory` MCP：`search_memory`、`get_memory`、`propose_memory`、`revise_memory`。搜索只返回 active，提炼保存默认 candidate；原生模型已实际调用搜索并返回真实内容及记忆 ID。新项目协约也包含按场景读取记忆的说明。已有项目可从 Guardian 管理同一文件；本次不强制改写所有正在工作的已有项目 MCP 配置。跨 Session 原生插件现已补齐每回合刷新：同一已有 Session 纠正后下一轮读到新值、停用后不再注入，真实隔离模型验证通过；该能力随跨 Session 改造发布，不要求重建项目或会话。
 
 ## 远程节点
 
