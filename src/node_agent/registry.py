@@ -70,6 +70,7 @@ class NodeRegistry:
             nodes[nid].update(id=nid, name=data.get('labels', {}).get(nid, '已接入设备 · ' + label),
                              ssh_host=alias, registered=False, workspace_root=None,
                              legacy_config=grant['proxy_config'])
+            nodes[nid].update(data.get('connections', {}).get(nid, {}))
         for node in nodes.values():
             node.setdefault('projects', [])
         return list(nodes.values())
@@ -132,6 +133,19 @@ class NodeRegistry:
             if not current or any(current.get(k) != node.get(k) for k in ('identity', 'home')):
                 raise ValueError('Existing Node identity differs')
             data['nodes'][node['id']] = {k: v for k, v in {**current, **node}.items() if k != 'projects'}
+            private_json(self.path, data)
+        return self.get(node['id'])
+
+    def remember_connection(self, node):
+        with self.locked():
+            current = self.get(node['id'])
+            if not current or current.get('registered'):
+                raise ValueError('Expected an existing project-connected device')
+            if current.get('identity') and current['identity'] != node['identity']:
+                raise ValueError('Existing device identity differs')
+            data = self.document()
+            data.setdefault('connections', {})[node['id']] = {k: node.get(k) for k in
+                ('ssh_host', 'ssh_connection', 'identity', 'home')}
             private_json(self.path, data)
         return self.get(node['id'])
 

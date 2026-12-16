@@ -129,6 +129,14 @@ class ProvisioningTests(unittest.TestCase):
         self.assertEqual(json.loads(self.config.read_text())['projects'], self.doc['projects'])
         service.assert_not_called()
 
+    def test_connection_inspection_accepts_no_workspace_without_remote_writes(self):
+        before = self.config.read_bytes()
+        with patch.object(bootstrap, 'workspace', side_effect=AssertionError('must not resolve a workspace')):
+            result = bootstrap.handle({'action': 'inspect', 'workspace_root': None})
+        self.assertIsNone(result['workspace_root'])
+        self.assertEqual(result['identity'], 'a'*64)
+        self.assertEqual(self.config.read_bytes(), before)
+
 
 class RegistryTests(unittest.TestCase):
     def setUp(self):
@@ -339,6 +347,84 @@ class OfflineTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(NodeProvisionError):
                 await provision.configure({**data,'identity':'b'*64},'f'*32)
             runner.assert_not_awaited()
+
+
+class ReconnectionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.registry = NodeRegistry(self.root / 'registry.json')
+        self.path = self.registry.grants / 'misc.json'
+        self.original = {'node_id': 'work-mac', 'project_id': 'misc', 'local_release': '/private/release',
+            'ssh_command': ['ssh', 'old-host', 'existing bridge command'],
+            'projects': {'misc': {'secret': 's'*48, 'enabled': True, 'roots': ['/Users/a/misc'],
+                                 'capabilities': ['node.info', 'fs.read']}}}
+        private_json(self.path, self.original)
+        self.registry.rename('work-mac', 'm4')
+        self.data = {'id': 'work-mac', 'name': 'm4', 'ssh_host': 'new-host', 'identity': 'a'*64, 'home': '/Users/a'}
+        self.runner = AsyncMock(return_value={**self.data, 'node_id': None})
+        self.provision = Provisioner(self.registry, runner=self.runner)
+
+    async def test_grant_only_device_uses_signed_proof_and_preserves_access_on_retry_and_restore(self):
+        configs = []
+        class Connection:
+            def __init__(inner, path):
+                configs.append(json.loads(Path(path).read_text()))
+            async def call(inner, method):
+                self.assertEqual(method, 'node.info')
+                return {'node_id': 'work-mac'}
+            async def close(inner): pass
+        with patch('src.node_agent.provision.NodeConnection', Connection):
+            for _ in range(2):
+                node = await self.provision.reconnect(self.data, 'b'*32)
+        self.assertFalse(node['registered'])
+        self.assertIsNone(node['workspace_root'])
+        self.assertEqual(node['name'], 'm4')
+        self.assertEqual(node['identity'], self.data['identity'])
+        self.assertEqual(node['ssh_host'], 'new-host')
+        saved = json.loads(self.path.read_text())
+        self.assertEqual(saved['projects'], self.original['projects'])
+        self.assertEqual(saved['ssh_command'][-2:], ['new-host', 'existing bridge command'])
+        self.assertEqual(configs[0]['ssh_command'], saved['ssh_command'])
+        self.assertEqual(configs[0]['projects'], self.original['projects'])
+        self.assertEqual([call.args[1] for call in self.runner.await_args_list],
+            [{'action': 'inspect', 'workspace_root': None}]*2)
+        self.assertEqual(list(self.root.glob('.node-connection-*')), [])
+        self.registry.remove('work-mac')
+        self.registry.restore('work-mac')
+        self.assertEqual(self.registry.get('work-mac')['ssh_host'], 'new-host')
+        self.runner.reset_mock()
+        with self.assertRaises(NodeProvisionError):
+            await self.provision.reconnect({**self.data, 'identity': 'b'*64}, 'b'*32)
+        self.runner.assert_not_awaited()
+
+    async def test_wrong_or_offline_agent_cannot_replace_a_saved_connection(self):
+        grant_before, registry_before = self.path.read_bytes(), self.registry.path.read_bytes()
+        connection = AsyncMock()
+        connection.call.return_value = {'node_id': 'another-device'}
+        with patch('src.node_agent.provision.NodeConnection', return_value=connection):
+            with self.assertRaises(NodeProvisionError):
+                await self.provision.reconnect(self.data, 'b'*32)
+            connection.close.assert_awaited_once()
+            connection.call.side_effect = NodeUnavailable('new-host')
+            with self.assertRaises(NodeUnavailable):
+                await self.provision.reconnect(self.data, 'b'*32)
+        self.assertEqual(self.path.read_bytes(), grant_before)
+        self.assertEqual(self.registry.path.read_bytes(), registry_before)
+
+    async def test_registered_device_with_no_projects_can_change_connection_read_only(self):
+        self.path.unlink()
+        node = {**self.data, 'ssh_host': 'old-host', 'workspace_root': '/Users/a/workspace', 'registered': True}
+        self.registry.put(node)
+        health = {'node_id': 'work-mac', 'identity': 'a'*64, 'home': '/Users/a',
+                  'workspace_root': '/Users/a/workspace', 'ready': {'node_id': 'work-mac'}}
+        self.runner.side_effect = [{**self.data, 'node_id': 'work-mac'}, health]
+        result = await self.provision.reconnect({**self.data, 'workspace_root': '/do/not/change'}, 'b'*32)
+        self.assertEqual(result['ssh_host'], 'new-host')
+        self.assertEqual(result['workspace_root'], node['workspace_root'])
+        self.assertEqual([call.args[1]['action'] for call in self.runner.await_args_list], ['inspect', 'health'])
+        self.assertEqual(self.runner.await_args.args[0], 'new-host')
 
 
 class EnrollmentTests(unittest.IsolatedAsyncioTestCase):

@@ -63,6 +63,16 @@ new computer. Their current projects keep working; confirm the future project
 workspace through the detail panel before creating new remote projects. Their
 parent directories are never silently authorized.
 
+**修改连接** checks the new connection before showing **保存连接**, then checks
+again on save. For a grant-only device it proves access using an existing
+enabled project's signed `node.info`; for a registered device it checks its
+recorded identity and Agent, including devices with no projects yet. It only
+changes the connection, preserves the default workspace (including an unset
+workspace), and does not install or restart the Agent. An offline or different
+device cannot replace the saved connection. First-time workspace setup for an
+existing grant-only device has its own **启用并验证** confirmation because it can
+install the management service while preserving existing projects.
+
 **移除节点** confirms its exact effect: hide it from management/new-project choices,
 retain remote files, Agent and existing project grants. It does not revoke those
 grants. Removed entries can be restored and do not reappear merely because a

@@ -29,6 +29,8 @@ class NodeWizardTests(unittest.IsolatedAsyncioTestCase):
             self.registry.put(node)
             return node
         self.nodes.register = AsyncMock(side_effect=register)
+        self.nodes.verify_existing_connection = AsyncMock()
+        self.nodes.reconnect = AsyncMock(side_effect=lambda data, operation: self.registry.get(data['id']))
         self.nodes.health = AsyncMock(return_value={'hostname': 'test-computer', 'system': 'Darwin'})
         self.bot = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(reply_text=AsyncMock())))
         self.wizard = NodeWizard(self.state, self.nodes, allowed_users={7, 9}, guardian_topic=80)
@@ -216,6 +218,37 @@ class NodeWizardTests(unittest.IsolatedAsyncioTestCase):
             await self.wizard.text(self.update(text=text), self.context)
         self.assertEqual(self.state.get(job['id'])['state'], 'node_name')
         self.message.reply_text.assert_not_awaited()
+
+    async def test_connection_only_edit_verifies_then_saves_without_workspace_or_installation_for_all_devices(self):
+        for registered in (False, True):
+            with self.subTest(registered=registered):
+                if registered:
+                    node = self.device()
+                else:
+                    private_json(self.registry.grants / 'misc.json', {'node_id': 'work-mac', 'project_id': 'misc',
+                        'ssh_command': ['ssh', 'old-host', 'bridge'],
+                        'projects': {'misc': {'enabled': True, 'secret': 's'*48, 'roots': ['/Users/test/misc']}}})
+                    node = self.registry.get('work-mac')
+                self.nodes.inspect.reset_mock()
+                self.nodes.reconnect.reset_mock()
+                await self.command(self.wizard.callback, self.update(callback='nd:connection:' + node_key(node)))
+                job = self.state.active(7, 80, 7)
+                await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:existing"))
+                await self.command(self.wizard.text, self.update(text='new-host'))
+                await self.wizard.tasks[job['id']]
+                self.assertEqual(self.state.get(job['id'])['state'], 'node_confirm')
+                self.nodes.inspect.assert_awaited_once_with('new-host', None)
+                self.nodes.verify_existing_connection.assert_awaited()
+                text = self.message.reply_text.await_args.args[0]
+                self.assertIn('确认修改连接', text)
+                self.assertIn('不安装或重启', text)
+                self.assertNotIn('安装并完成接入', text)
+                self.nodes.reconnect.assert_not_awaited()
+                await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:register"))
+                await self.wizard.tasks[job['id']]
+                self.assertEqual(self.state.get(job['id'])['state'], 'done')
+                self.nodes.reconnect.assert_awaited_once()
+                self.nodes.register.assert_not_awaited()
 
 
 class RemoteProjectWizardTests(unittest.IsolatedAsyncioTestCase):

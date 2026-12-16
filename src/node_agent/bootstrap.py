@@ -105,10 +105,11 @@ def health():
 
 def inspect(request):
     doc = config()
-    root = workspace(request.get('workspace_root', '~/workspace'))
+    value = request.get('workspace_root', '~/workspace')
+    root = workspace(value) if value is not None else None
     return {'identity': identity(), 'node_id': doc.get('node_id'), 'home': str(Path.home()),
             'hostname': socket.gethostname(), 'system': platform.system(),
-            'workspace_root': str(root), 'shell_sandbox': platform.system() == 'Darwin' and
+            'workspace_root': str(root) if root is not None else None, 'shell_sandbox': platform.system() == 'Darwin' and
             Path('/usr/bin/sandbox-exec').is_file()}
 
 

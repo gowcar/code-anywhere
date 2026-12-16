@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import secrets
 import shlex
+import tempfile
 
 from . import bootstrap
 from .errors import NodeProvisionError, NodeUnavailable
@@ -77,6 +78,8 @@ class Provisioner:
 
     async def register(self, data, operation_id):
         existing = self.registry.get(data['id'])
+        if existing and existing.get('identity') and any(existing.get(k) != data[k] for k in ('identity', 'home')):
+            raise NodeProvisionError('identity')
         if existing and existing.get('registered') and any(existing[k] != data[k] for k in ('identity', 'home', 'ssh_host')):
             raise NodeProvisionError('identity')
         revision, files = self.bundle()
@@ -136,6 +139,50 @@ class Provisioner:
             self.update_grant_connections(node['id'], transport(data))
         return self.registry.configure({**node, 'ssh_host': data['ssh_host'],
             'ssh_connection': data.get('ssh_connection'), 'workspace_root': data['workspace_root']})
+
+    async def verify_existing_connection(self, node, data):
+        """Prove the new connection reaches an already-authorized Agent, read-only."""
+        from .manage import inventory
+        from .policy import load_config
+        if not node:
+            raise NodeProvisionError('removed')
+        if node.get('registered'):
+            await self.health({**node, 'ssh_host': data['ssh_host'], 'ssh_connection': data.get('ssh_connection')})
+            return
+        grant = next((g for g in inventory(self.registry.grants) if g['node_id'] == node['id'] and g['enabled']), None)
+        if not grant:
+            raise NodeProvisionError('permissions')
+        doc = load_config(grant['proxy_config'])
+        doc['ssh_command'] = [*ssh_argv(transport(data)), doc['ssh_command'][-1]]
+        self.registry.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(prefix='.node-connection-', dir=self.registry.path.parent) as directory:
+            path = Path(directory) / 'probe.json'
+            private_json(path, doc)
+            connection = NodeConnection(str(path))
+            try:
+                info = await connection.call('node.info')
+                if info['node_id'] != node['id']:
+                    raise NodeProvisionError('identity')
+            finally:
+                await connection.close()
+
+    async def reconnect(self, data, operation_id):
+        node = self.registry.get(data['id'])
+        if not node:
+            raise NodeProvisionError('identity')
+        if node.get('identity') and any(node.get(k) != data[k] for k in ('identity', 'home')):
+            raise NodeProvisionError('identity')
+        info = await self.inspect(transport(data), None)
+        if info['identity'] != data['identity'] or info['home'] != data['home']:
+            raise NodeProvisionError('identity')
+        if info.get('node_id') and info['node_id'] != node['id']:
+            raise NodeProvisionError('identity')
+        await self.verify_existing_connection(node, data)
+        self.update_grant_connections(node['id'], transport(data))
+        if node.get('registered'):
+            return self.registry.configure({**node, 'ssh_host': data['ssh_host'],
+                'ssh_connection': data.get('ssh_connection')})
+        return self.registry.remember_connection(data)
 
     async def create_project(self, node_id, name, operation_id):
         node = self.registry.get(node_id)

@@ -17,7 +17,7 @@ from src.node_agent.registry import IDENTIFIER, SSH_HOST
 from .panels import QUICK_ACTIONS, present_panel
 
 log = logging.getLogger(__name__)
-RUNNING = {'node_scanning', 'node_checking', 'node_registering', 'node_configuring'}
+RUNNING = {'node_scanning', 'node_checking', 'node_registering', 'node_configuring', 'node_reconnecting'}
 TEXT_STATES = {'node_name', 'node_rename', 'node_host', 'node_root', 'node_address', 'node_port'}
 
 
@@ -205,6 +205,8 @@ class NodeWizard:
             data.update({k: node[k] for k in ('id', 'name', 'ssh_host', 'workspace_root', 'ssh_connection',
                         'identity', 'home', 'registered') if k in node})
             data['existing'] = True
+            if mode == 'connection':
+                data['edit_connection'] = True
         state = {'rename': 'node_rename', 'workspace': 'node_root', 'remove': 'node_delete'}.get(mode)
         state = state or ('node_method' if node else 'node_name')
         if state == 'node_root' and not data.get('ssh_host') and not data.get('ssh_connection'):
@@ -214,6 +216,13 @@ class NodeWizard:
 
     async def present(self, message, job):
         data, state = job['data'], job['state']
+        if state == 'node_confirm' and data.get('edit_connection'):
+            text = (f"确认修改连接\n设备：{data['name']}\n主机：{data['hostname']} · {data['system']}\n"
+                    f"连接：{data['ssh_host']}\n\n已验证此设备的身份和 Agent。"
+                    '\n只保存新连接，不设置新工作区，不安装或重启 Agent；已有项目权限保留。')
+            await present_panel(message, job, self.state, self.guardian_topic, text,
+                self.keyboard(job, ('保存连接', 'register'), ('修改连接', 'method'), ('取消', 'cancel')))
+            return
         buttons = [('取消', 'cancel')]
         text = '节点操作步骤已保存，请继续。'
         if state == 'node_name':
@@ -221,7 +230,8 @@ class NodeWizard:
         elif state == 'node_rename':
             text = f"修改设备名称\n当前：{data['name']}\n请输入新名称，设备身份、连接和项目授权保持原样。"
         elif state == 'node_method':
-            text = f"{data['name']} · 2/5 选择接入方式\n新设备会一步步说明准备、执行命令、连接和验证。\n已有 SSH 连接可以直接复用。"
+            heading = '修改连接' if data.get('edit_connection') else '2/5 选择接入方式'
+            text = f"{data['name']} · {heading}\n新连接会逐步说明准备、执行命令、连接和验证。\n已有 SSH 连接可以直接复用。"
             buttons = [('新设备：带我接入', 'setup'), ('已有服务器 SSH 连接', 'existing'), *buttons]
         elif state == 'node_os':
             text = '准备新设备\n请选择系统。Guardian 安装 Node Agent，模型仍在服务器运行。'
@@ -267,27 +277,32 @@ class NodeWizard:
             buttons = current + [('返回接入方式', 'method'), *buttons]
         elif state == 'node_root':
             root = data.get('workspace_root') or '~/workspace'
-            text = ('4/5 默认工作区\n请选择以后在这台电脑创建项目的位置。\n默认：' + root +
+            heading = '设置新项目默认工作区 · 1/2' if data.get('existing') else '4/5 默认工作区'
+            text = (heading + '\n请选择以后在这台电脑创建项目的位置。\n默认：' + root +
                     '\n可直接使用默认值，也可输入绝对目录或 ~/ 开头的路径。\n每个新项目单独授权；已有项目目录不会移动或扩大授权。')
             buttons = [('使用 ' + root, 'root'), ('修改连接', 'method'), *buttons]
         elif state == 'node_confirm':
             configured = data.get('registered', False)
-            text = (f"5/5 确认{'修改设置' if configured else '安装并接入'}\n设备：{data['name']}\n"
+            heading = ('确认修改设置 · 2/2' if configured else '确认启用新项目创建 · 2/2') if data.get('existing') else '5/5 确认安装并接入'
+            install = ('将补充新项目工作区并验证管理服务；如需升级 Agent，会保留已有项目。若有任务运行，请稍后重试。'
+                       if data.get('existing') else
+                       '将安装并验证登录后自动启动的 Node Agent；Linux 无登录持续运行需先启用 linger。若已有任务运行，请稍后重试安装。')
+            text = (f"{heading}\n设备：{data['name']}\n"
                     f"主机：{data['hostname']} · {data['system']}\n工作区：{data['workspace_root']}\n"
                     + ('连接：' + data['ssh_host']) + '\n\n' +
-                    ('将保存同一设备的连接和新项目默认工作区，不重启 Agent。' if configured else
-                     '将安装并验证登录后自动启动的 Node Agent；Linux 无登录持续运行需先启用 linger。若已有任务运行，请稍后重试安装。') +
+                    ('将保存同一设备的连接和新项目默认工作区，不重启 Agent。' if configured else install) +
                     '\n项目权限：' + ('项目内文件读写和 macOS 受限命令。' if data['shell_sandbox'] else
                     '项目内文件读写；此系统不提供受限命令。') +
                     '\n离线仍可聊天；远程读写明确报离线，不改用服务器文件。')
-            buttons = [('保存设置' if configured else '安装并完成接入', 'register'), ('修改工作区', 'root_edit'), *buttons]
+            label = '保存设置' if configured else '启用并验证' if data.get('existing') else '安装并完成接入'
+            buttons = [(label, 'register'), ('修改工作区', 'root_edit'), *buttons]
         elif state == 'node_delete':
             node = self.provisioner.registry.get(data['id'])
             text = (f"移除节点 {data['name']}？\n将从节点列表和新建项目位置中移除。\n"
                     f"已有 {len(node.get('projects', [])) if node else 0} 个项目授权继续保留，远端文件、Agent 和现有会话不删除；"
                     '这不是撤销已有项目访问权限。\n可以在“已移除的节点”恢复。')
             buttons = [('确认移除', 'delete'), *buttons]
-        elif state in {'node_registering', 'node_configuring'}:
+        elif state in {'node_registering', 'node_configuring', 'node_reconnecting'}:
             text = '正在保存并验证节点；完成后通知你，可继续在 Guardian 交谈。'
             buttons = []
         elif state == 'node_checking':
@@ -329,7 +344,7 @@ class NodeWizard:
             elif state == 'node_host':
                 if not SSH_HOST.fullmatch(value):
                     raise ValueError('请输入单个 SSH 连接名，不包含空格、选项或命令。')
-                job = self.state.save(job, 'node_root', ssh_host=value, ssh_connection=None)
+                job = self.connection_ready(self.state.save(job, state, ssh_host=value, ssh_connection=None), context.bot, m)
             elif state == 'node_address':
                 parts = value.split('@')
                 if len(parts) != 2 or not SSH_USER.fullmatch(parts[0]) or not SSH_HOST.fullmatch(parts[1]):
@@ -357,6 +372,13 @@ class NodeWizard:
         self.launch(bot, job, message)
         return job
 
+    def connection_ready(self, job, bot, message):
+        target = 'node_checking' if job['data'].get('edit_connection') else 'node_root'
+        job = self.state.save(job, target)
+        if target == 'node_checking':
+            self.launch(bot, job, message)
+        return job
+
     def launch(self, bot, job, message=None):
         task = self.tasks.get(job['id'])
         if not task or task.done():
@@ -376,7 +398,8 @@ class NodeWizard:
                     job = self.state.save(job, 'node_trust', **keys)
                 elif original == 'node_checking':
                     data = job['data']
-                    info = await self.provisioner.inspect(transport(data), data.get('workspace_root') or '~/workspace')
+                    connection_only = data.get('edit_connection')
+                    info = await self.provisioner.inspect(transport(data), None if connection_only else data.get('workspace_root') or '~/workspace')
                     nid = info.get('node_id')
                     if nid and nid != data['id']:
                         if (data.get('existing') or not IDENTIFIER.fullmatch(nid) or self.provisioner.registry.get(nid)
@@ -384,20 +407,24 @@ class NodeWizard:
                             raise NodeProvisionError('identity')
                         data = {**data, 'id': nid}
                     existing = self.provisioner.registry.get(data['id'])
-                    if existing and existing.get('registered') and info['identity'] != existing['identity']:
+                    if existing and existing.get('identity') and info['identity'] != existing['identity']:
                         raise NodeProvisionError('identity')
+                    if connection_only:
+                        await self.provisioner.verify_existing_connection(existing, {**data, **info})
+                        info['workspace_root'] = existing.get('workspace_root')
                     if self.state.get(wid)['state'] != original:
                         return
                     job = self.state.save(job, 'node_confirm', id=data['id'], **{k: info[k] for k in
                         ['identity', 'home', 'hostname', 'system', 'workspace_root', 'shell_sandbox']})
                 else:
-                    fn = self.provisioner.configure if original == 'node_configuring' else self.provisioner.register
+                    fn = getattr(self.provisioner, {'node_configuring': 'configure', 'node_reconnecting': 'reconnect',
+                                                   'node_registering': 'register'}[original])
                     node = await fn(job['data'], job['id'])
                     job = self.state.save(job, 'done', node_id=node['id'])
                     await self.probe(node)
                     try:
                         await bot.send_message(chat_id=job['chat_id'], message_thread_id=job['topic_id'],
-                            text=f"节点 {node['name']} 已{'更新' if original == 'node_configuring' else '接入'}。\n当前：{self.status_label(node)}\n工作区：{node['workspace_root']}",
+                            text=f"节点 {node['name']} 已{'接入' if original == 'node_registering' else '更新'}。\n当前：{self.status_label(node)}\n工作区：{node.get('workspace_root') or '尚未设置，已有项目保留'}",
                             parse_mode=None, reply_markup=self.menu(('进入节点详情', 'detail:' + node_key(node))))
                     except TelegramError:
                         log.info('Node complete; notification deferred to /nodes')
@@ -426,7 +453,7 @@ class NodeWizard:
         raise ApplicationHandlerStop
 
     async def cancel_job(self, message, job):
-        if job['state'] in {'node_registering', 'node_configuring'}:
+        if job['state'] in {'node_registering', 'node_configuring', 'node_reconnecting'}:
             await self.reply(message, '节点修改已开始，已完成的安装/配置会保留；用 /nodes 查看或继续。')
         else:
             self.state.save(job, 'cancelled')
@@ -519,11 +546,11 @@ class NodeWizard:
                     await self.present(message, self.scan(job, context.bot, message, 22))
                 elif action == 'trust' and state == 'node_trust':
                     self.enrollment.trust(data['ssh_connection'], data['host_keys'])
-                    await self.present(message, self.state.save(job, 'node_root'))
+                    await self.present(message, self.connection_ready(job, context.bot, message))
                 elif action == 'host' and state == 'node_host' and data.get('ssh_host'):
-                    await self.present(message, self.state.save(job, 'node_root', ssh_connection=None))
+                    await self.present(message, self.connection_ready(self.state.save(job, state, ssh_connection=None), context.bot, message))
                 elif action == 'current' and state == 'node_host' and data.get('ssh_connection'):
-                    await self.present(message, self.state.save(job, 'node_root'))
+                    await self.present(message, self.connection_ready(job, context.bot, message))
                 elif action == 'root' and state == 'node_root':
                     job = self.state.save(job, 'node_checking', workspace_root=data.get('workspace_root') or '~/workspace')
                     self.launch(context.bot, job, message)
@@ -533,7 +560,7 @@ class NodeWizard:
                     self.launch(context.bot, job, message)
                     await self.present(message, job)
                 elif action == 'register' and state in {'node_confirm', 'node_registering'}:
-                    target = 'node_configuring' if data.get('registered') else 'node_registering'
+                    target = 'node_reconnecting' if data.get('edit_connection') else 'node_configuring' if data.get('registered') else 'node_registering'
                     job = self.state.save(job, target)
                     self.launch(context.bot, job, message)
                     await self.present(message, job)
