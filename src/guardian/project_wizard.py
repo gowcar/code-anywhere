@@ -393,7 +393,6 @@ This server directory contains connection instructions only.
         path = temporary / 'opencode.json'
         data = json.loads(path.read_text())
         data['permissions'] = [
-            {'action': '*', 'resource': '*', 'effect': 'ask'},
             {'action': attached['mcp_name'] + '_*', 'resource': '*', 'effect': 'allow'},
             *({'action': action, 'resource': '*', 'effect': 'deny'} for action in
               ['shell', 'execute', 'read', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'subagent']),

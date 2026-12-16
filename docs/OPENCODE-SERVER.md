@@ -42,6 +42,12 @@ Telegram commands in this Topic: `/model`, `/permissions`, `/status`, `/abort`.
 Model/effort changes update the native session, so Web/CLI see the same setting.
 Other CLI-specific commands remain available in the native clients.
 
+This work profile defaults new Sessions to Full access through the native
+global `permissions` setting (`action: "*"`, `resource: "*"`, `effect: "allow"`).
+Project and Session restrictions still apply. Node projects allow their granted
+Node tools while denying server file/command fallback; their wizard does not
+add a blanket `ask` rule that overrides the operator's global preference.
+
 ## Topology and failure boundaries
 
 ```text

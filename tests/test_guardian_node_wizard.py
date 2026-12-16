@@ -146,6 +146,7 @@ class RemoteProjectWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((context/'AGENTS.md').is_file())
         self.assertFalse((context/'recon').exists())
         rules = json.loads((context/'opencode.json').read_text())['permissions']
+        self.assertFalse(any(r['action']=='*' and r['effect']=='ask' for r in rules))
         self.assertTrue(any(r['action']=='shell' and r['effect']=='deny' for r in rules))
         self.assertTrue(any(r['action']=='read' and r['effect']=='deny' for r in rules))
         registration = next(call for call in self.client.calls if call[1]=='/ca/threads')
