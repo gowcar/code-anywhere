@@ -300,9 +300,10 @@ def card_text(topic: Topic, now: float, live: bool = False) -> str:
     # 草稿每 2～3 秒刷新，用自己的时钟让秒数持续走动；卡片刷新慢，用 CLI 自报的用时
     took = human_elapsed(now - (topic.turn_started or now)) if live else (snap.elapsed or human_elapsed(now - (topic.turn_started or now)))
     spinner = SPINNER[topic.frame % len(SPINNER)]
-    head = {"running": f"{spinner} 运行中", "retrying": "🔁 接口重试中", "stalled": "⚠️ 疑似卡住",
-            "waiting": "🟡 等你审批或回答"}.get(topic.state, f"{spinner} 运行中")
-    # 收成两行（2026-10-23 用户：卡片太高、不怎么动）：第一行状态与用量，第二行最新一步在干什么。
+    head = {"running": f"{spinner} 正在处理", "retrying": "🔁 接口重试中", "stalled": "⚠️ 疑似卡住",
+            "waiting": "🟡 等你审批或回答", "idle": "已就绪"}.get(topic.state, f"{spinner} 正在处理")
+    # 只有一个主状态；没有真实工具活动时不再追加“空闲/暂无工具”等竞争性状态。
+    # 第二行仅展示实际动作或需要用户关注的异常原因。
     # 以 HTML 发送：命令放进 <code>，否则 Telegram 会把 /home/... 这类路径识别成蓝色的 bot 命令链接
     facts = [x for x in (snap.tokens.replace(" tokens", "") if snap.tokens else "",
                          f"上下文{snap.context}" if snap.context else "") if x]
@@ -316,12 +317,6 @@ def card_text(topic: Topic, now: float, live: bool = False) -> str:
         lines.append(f"{desc} · 第{step}步 · {human_elapsed(now - at)}前")
     elif snap.terminal_active:
         lines.append(f"⚡ {snap.terminal_active} 个终端命令执行中")
-    elif topic.state == 'running':
-        lines.append("⏳ 本轮尚未结束 · 暂无工具执行")
-    elif topic.state != 'idle':
-        lines.append("暂无工具执行")
-    else:
-        lines.append("💤 当前空闲 · 无活动")
     return "\n".join(lines)
 
 

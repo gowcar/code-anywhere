@@ -68,7 +68,7 @@ class MonitorTests(unittest.TestCase):
         self.at(20, snap(tokens="↓ 3k"))
         self.assertEqual(len(self.bot.sent), 1)
         self.assertTrue(self.bot.sent[0]["disable_notification"])  # 静默
-        self.assertIn("运行中", self.bot.sent[0]["text"])
+        self.assertIn("正在处理", self.bot.sent[0]["text"])
         card_buttons = [b.callback_data for b in self.bot.sent[0]["reply_markup"].inline_keyboard[0]]
         self.assertEqual(card_buttons, ["lv:abort:7", "lv:shot:7"])  # 卡片自带中断按钮
         liveness.note_activity(7)                                  # 回复出现在卡片后面
@@ -98,17 +98,21 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("⚡ <code>step 5</code> · 第6步", text)
         self.assertNotIn("step 4", text)
 
-    def test_codex_terminal_count_and_idle_copy_are_distinct(self):
+    def test_card_has_one_main_state_and_details_only_for_actual_work(self):
         screen = "◦ Working (16s • esc to interrupt) · 1 background terminal running\n› Ask Codex"
         snap = liveness.parse_screen(screen, "codex")
         self.assertEqual(snap.terminal_active, 1)
         topic = liveness.Topic(7, state="running", turn_started=1000.0, snapshot=snap)
         self.assertIn("⚡ 1 个终端命令执行中", liveness.card_text(topic, 1016.0))
         topic.snapshot = liveness.Snapshot(state="running")
-        self.assertIn("本轮尚未结束 · 暂无工具执行", liveness.card_text(topic, 1017.0))
-        self.assertNotIn("当前空闲", liveness.card_text(topic, 1017.0))
+        text = liveness.card_text(topic, 1017.0)
+        self.assertIn("正在处理", text)
+        self.assertEqual(len(text.splitlines()), 1)
+        self.assertNotIn("空闲", text)
+        self.assertNotIn("暂无工具", text)
         topic.state = 'idle'
-        self.assertIn("💤 当前空闲 · 无活动", liveness.card_text(topic, 1017.0))
+        self.assertIn("已就绪", liveness.card_text(topic, 1017.0))
+        self.assertNotIn("正在处理", liveness.card_text(topic, 1017.0))
 
     def test_finished_tool_is_replaced_by_idle_activity_and_parallel_tool_survives(self):
         async def scenario():
@@ -128,7 +132,8 @@ class MonitorTests(unittest.TestCase):
         after_second, after_all = asyncio.run(scenario())
         self.assertIn("first", after_second)                       # 并行的第一条仍在执行
         self.assertNotIn("second", after_second)
-        self.assertIn("本轮尚未结束 · 暂无工具执行", after_all)
+        self.assertIn("正在处理", after_all)
+        self.assertEqual(len(after_all.splitlines()), 1)
         self.assertNotIn("first", after_all)                       # 不再残留已完成命令
 
     def test_tool_card_line_is_short_and_meaningful(self):
