@@ -106,19 +106,34 @@ class Provisioner:
                    node['ssh_host'], shlex.join(['env', 'PYTHONPATH=' + node['remote_release'], node['remote_python'],
                                                 '-m', 'src.node_agent', 'bridge', '--socket', node['socket']])]
             doc = {'node_id': node_id, 'project_id': project, 'ssh_command': ssh, 'local_release': node['local_release'],
+                   'provisioning': {'operation_id': operation_id, 'status': 'pending'},
                    'projects': {project: {'enabled': True, 'secret': secrets.token_urlsafe(48),
                                          'roots': [remote], 'capabilities': capabilities}}}
             # A pending, unique grant is safe to persist before the remote call;
             # it is not attached to an Agent until creation is verified.
             private_json(path, doc)
         grant = doc['projects'][project]
-        if doc['node_id'] != node_id or grant['roots'] != [remote]:
+        if doc['node_id'] != node_id:
             raise NodeProvisionError('scope')
-        reply = await self.runner(node['ssh_host'], {'action': 'create_project', 'operation_id': operation_id,
-            'node_id': node_id, 'identity': node['identity'], 'workspace_root': node['workspace_root'],
-            'name': name, 'project_id': project, 'grant': grant})
+        if grant['roots'] != [remote]:
+            if doc.get('provisioning', {}).get('status') != 'rejected_exists':
+                raise NodeProvisionError('scope')
+            grant['roots'] = [remote]
+            doc['provisioning']['status'] = 'pending'
+            private_json(path, doc)
+        try:
+            reply = await self.runner(node['ssh_host'], {'action': 'create_project', 'operation_id': operation_id,
+                'node_id': node_id, 'identity': node['identity'], 'workspace_root': node['workspace_root'],
+                'name': name, 'project_id': project, 'grant': grant})
+        except NodeProvisionError as exc:
+            if exc.code == 'exists':
+                doc['provisioning'] = {'operation_id': operation_id, 'status': 'rejected_exists'}
+                private_json(path, doc)
+            raise
         if reply.get('directory') != remote or reply.get('node_id') != node_id:
             raise NodeProvisionError('identity')
+        doc['provisioning'] = {'operation_id': operation_id, 'status': 'created'}
+        private_json(path, doc)
         connection = NodeConnection(str(path))
         try:
             info = await connection.call('node.info')

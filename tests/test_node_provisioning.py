@@ -174,3 +174,35 @@ class OfflineTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(NodeProvisionError):
                 await provision.register({**original, 'identity': 'b' * 64}, 'c' * 32)
             runner.assert_not_awaited()
+
+    async def test_definite_existing_directory_allows_rename_without_replacing_a_live_grant(self):
+        with tempfile.TemporaryDirectory() as raw:
+            registry = NodeRegistry(Path(raw)/'registry.json')
+            node = {'id':'work-mac','name':'Mac','ssh_host':'mac','home':'/Users/a','identity':'a'*64,
+                    'workspace_root':'/Users/a/workspace','registered':True,'shell_sandbox':True,
+                    'remote_release':'/private/release','remote_python':'/usr/bin/python3','socket':'/private/socket',
+                    'local_release':'/private/local-release'}
+            registry.put(node)
+            runner = AsyncMock(side_effect=NodeProvisionError('exists'))
+            provision = Provisioner(registry,runner=runner)
+            operation = 'd'*32
+            with self.assertRaises(NodeProvisionError):
+                await provision.create_project('work-mac','existing',operation)
+            path = registry.grants/('project_'+operation+'--work-mac.json')
+            before = json.loads(path.read_text())
+            runner.side_effect = None
+            runner.return_value = {'node_id':'work-mac','directory':'/Users/a/workspace/new-name'}
+            class Connection:
+                def __init__(self, path):
+                    doc=json.loads(Path(path).read_text())
+                    self.value=doc['projects'][doc['project_id']]
+                async def call(self,method,params=None):
+                    return {'node_id':'work-mac','roots':self.value['roots']} if method=='node.info' else {'content':'remote brain'}
+                async def close(self): pass
+            with patch('src.node_agent.provision.NodeConnection',Connection):
+                result = await provision.create_project('work-mac','new-name',operation)
+            after = json.loads(path.read_text())
+            self.assertEqual(before['projects']['project_'+operation]['secret'],after['projects']['project_'+operation]['secret'])
+            self.assertEqual(result['remote_directory'],'/Users/a/workspace/new-name')
+            with self.assertRaises(NodeProvisionError):
+                await provision.create_project('work-mac','third-name',operation)

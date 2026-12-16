@@ -155,7 +155,7 @@ def service(release, node_id):
         name = 'code-anywhere-node-agent.service'
         path = home / '.config/systemd/user' / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        text = ('[Unit]\nDescription=Code Anywhere Node Agent\nAfter=default.target\n\n[Service]\nType=simple\n'
+        text = ('[Unit]\nDescription=Code Anywhere Node Agent\nAfter=network.target\n\n[Service]\nType=simple\n'
                 'ExecStart=' + ' '.join(quoted(v) for v in command) + '\nEnvironment=' +
                 quoted('PYTHONPATH=' + str(release)) + '\nRestart=on-failure\nRestartSec=3\nUMask=0077\n\n'
                 '[Install]\nWantedBy=default.target\n')
