@@ -14,6 +14,7 @@ from src.opencode.thread_store import conversation_url
 from .panels import begin_navigation,bind_navigation,navigation_current
 
 STATUS={'running':'处理中','waiting_input':'空闲','sleeping':'休眠','rotating':'切换会话中','offline':'暂不可连接',
+        'archived':'已归档','exited':'已退出','unknown':'状态未知','waiting_confirmation':'等待确认',
         'accepted':'已排队','received':'已收到','replied':'已有关联回复','not_sent':'未发送','unconfirmed':'结果待确认'}
 
 
