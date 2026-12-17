@@ -402,10 +402,11 @@ class SessionHub:
             if operation == 'browser':
                 from src.native_browser import TOOLS
                 tool = context.get('tool')
-                if tool not in TOOLS | {'browser_request_help', 'browser_help_status', 'browser_resource_check'}:
+                known = TOOLS | {'browser_request_help', 'browser_help_status', 'browser_resource_check'}
+                if not isinstance(tool, str) or not tool.startswith('ca_browser_') or tool[3:] not in known:
                     raise PermissionError('Unknown native browser execution tool')
                 source = await self.source_native(context)
-                return web.json_response(await self.browser_request(source, tool, body.get('arguments', {})))
+                return web.json_response(await self.browser_request(source, tool[3:], body.get('arguments', {})))
             if operation=='memory_context':
                 source=await self.source_native(context,require_call=False)
                 execution = node_execution_context(source['brain'])

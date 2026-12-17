@@ -131,9 +131,9 @@ class SessionHubTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError): await self.hub.source_native(context)
 
     async def test_browser_dispatch_verifies_running_tool_and_ignores_model_selected_owner(self):
-        context={'session_id':'ses_old','message_id':'msg_browser','call_id':'call_browser','tool':'browser_navigate'}
+        context={'session_id':'ses_old','message_id':'msg_browser','call_id':'call_browser','tool':'ca_browser_navigate'}
         self.native.messages['ses_old'].append({'id':'msg_browser','type':'assistant','content':[
-            {'type':'tool','id':'call_browser','name':'browser_navigate','state':{'status':'running'}}]})
+            {'type':'tool','id':'call_browser','name':'ca_browser_navigate','state':{'status':'running'}}]})
         arguments={'url':'http://localhost/fixture','session_id':'opencode:forged'}
         raw=json.dumps({'operation':'browser','context':context,'arguments':arguments}).encode()
         request=SimpleNamespace(read=AsyncMock(return_value=raw),headers={})

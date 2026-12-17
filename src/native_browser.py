@@ -109,7 +109,7 @@ class NativeBrowser:
         async with self.locks.setdefault(client, asyncio.Lock()):
             if (slot := browser_pool.lease_of(client)) is not None and not browser_pool.gate(slot).is_set():
                 return {'isError': True, 'content': [{'type': 'text', 'text':
-                    'The user is operating this browser; wait for browser_help_status=done before continuing.'}]}
+                    'The user is operating this browser; wait for ca_browser_help_status=done before continuing.'}]}
             if task := self.idle.pop(client, None):
                 task.cancel()
             root = Path(os.getenv('PLAYWRIGHT_MCP_DIR', str(Path.home() / '.local/share/code-anywhere/playwright-mcp')))

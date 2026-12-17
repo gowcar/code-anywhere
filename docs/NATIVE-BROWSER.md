@@ -1,16 +1,18 @@
 # 原生 OpenCode 浏览器工具
 
-`code-anywhere-v2` 引擎插件向平台管理的根 Thread 提供44个官方 Playwright MCP 浏览器工具，以及 `browser_request_help`、`browser_help_status`、`browser_resource_check`。参考 Buddy 的有头 Chromium、持久登录身份和同实例人工接管设计，实际复用本机 Code Anywhere 浏览器池；不连接或复制 Buddy 云端浏览器的 profile。
+`code-anywhere-v2` 引擎插件向平台管理的根 Thread 提供44个带 `ca_browser_*` 前缀的官方 Playwright MCP 浏览器工具，以及 `ca_browser_request_help`、`ca_browser_help_status`、`ca_browser_resource_check`。参考 Buddy 的有头 Chromium、持久登录身份和同实例人工接管设计，实际复用本机 Code Anywhere 浏览器池；不连接或复制 Buddy 云端浏览器的 profile。
 
 ## 使用
 
 对确实需要真实网页交互的任务，直接要求 Agent 在浏览器操作。普通查询、文档读取和截图查看仍优先 API、CLI、抓取或本地文件；Google Docs 继续走 Buddy Connector，不因安装浏览器改用网页登录。
 
-需要资源检查时用 `browser_resource_check`，在部署服务器执行浏览器池自己的固定槽位与内存保护检查；远端Node项目无需服务器Shell权限。Chrome冷启动最多等待60秒，同槽位并发初始化串行；只握手未建立WebSocket的客户端也会归还租用。
+需要资源检查时用 `ca_browser_resource_check`，在部署服务器执行浏览器池自己的固定槽位与内存保护检查；远端Node项目无需服务器Shell权限。Chrome冷启动最多等待60秒，同槽位并发初始化串行；只握手未建立WebSocket的客户端也会归还租用。
 
-登录、SSO、验证码等需要本人操作时，Agent 先打开相应页面，再调用 `browser_request_help(reason)`。该 Thread 的 Telegram Topic 会出现浏览器接管按钮，用户操作同一实例；期间工具操作被阻断。用户完成后通知通过稳定 Thread 队列送到当前代，不会发给同目录的另一个 CLI。然后用 `browser_help_status` 查询并取新快照继续。没有绑定 Topic 时明确返回不可用。
+登录、SSO、验证码等需要本人操作时，Agent 先打开相应页面，再调用 `ca_browser_request_help(reason)`。该 Thread 的 Telegram Topic 会出现浏览器接管按钮，用户操作同一实例；期间工具操作被阻断。用户完成后通知通过稳定 Thread 队列送到当前代，不会发给同目录的另一个 CLI。然后用 `ca_browser_help_status` 查询并取新快照继续。没有绑定 Topic 时明确返回不可用。
 
-截图以原生图片内容返回，支持快照、点击、输入、标签页等。不要退出账号、清除登录资料或关闭共享浏览器；仅关闭自己不再使用的标签。`browser_close` 不暴露给原生工具。
+截图以原生图片内容返回，支持快照、点击、输入、标签页等。不要退出账号、清除登录资料或关闭共享浏览器；仅关闭自己不再使用的标签。`ca_browser_close` 不暴露给原生工具。
+
+这组工具独立于 OpenCode 的桌面 `browser.*` 命名空间。直接复用 `browser_navigate` 等名称会被内置插件覆盖为仅桌面可用的工具，因此服务器工具统一使用 `ca_` 前缀。
 
 ## 身份与生命周期
 
