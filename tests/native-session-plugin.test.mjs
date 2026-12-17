@@ -40,7 +40,7 @@ test('engine adapter signs real execution identity and refreshes memory from cur
   }
   try {
     const close = await plugin.setup(context)
-    assert.equal(tools.size, 51)
+    assert.equal(tools.size, 52)
     assert.equal(tools.has('browser_close'), false)
     const execution = { sessionID: 'ses_actual', messageID: 'msg_actual', id: 'call_actual' }
     await tools.get('ca_sessions_send').execute({ session_id: 'opencode:target', text: '请只读检查。',
@@ -57,6 +57,8 @@ test('engine adapter signs real execution identity and refreshes memory from cur
     await tools.get('browser_request_help').execute({ reason: '请登录' }, execution)
     assert.equal(calls.at(-1).context.tool, 'browser_request_help')
     assert.deepEqual(calls.at(-1).arguments, { reason: '请登录' })
+    await tools.get('browser_resource_check').execute({}, execution)
+    assert.equal(calls.at(-1).context.tool, 'browser_resource_check')
     const makeEvent = () => ({ sessionID: 'ses_actual', system: [], messages: [{ role: 'user', content: [{ type: 'text', text: '节点管理' }] }] })
     let event = makeEvent(); await hooks.get('context')(event)
     assert.equal(event.system[0].text, 'ACTIVE_MEMORY_V1')

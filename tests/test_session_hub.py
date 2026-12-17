@@ -147,6 +147,13 @@ class SessionHubTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.hub.native_request(request)).status,403)
             self.assertEqual(call.await_count,1)
 
+    async def test_browser_resource_check_needs_no_server_shell_or_browser_start(self):
+        with patch('src.browser_pool._resource_check',AsyncMock(return_value=(True,''))), \
+                patch.object(self.hub.browser,'call',AsyncMock()) as call:
+            result=await self.hub.browser_request({'session_id':self.target},'browser_resource_check',{})
+            self.assertEqual(result['status'],'ok')
+            call.assert_not_awaited()
+
     async def test_authentication_rejects_changed_body_bad_signatures_and_replay(self):
         auth=self.hub.auth;stamp=str(int(time.time()));nonce='a'*32;raw=b'{"operation":"list"}'
         signature=hmac.new(auth.key,stamp.encode()+b'\n'+nonce.encode()+b'\n'+raw,hashlib.sha256).hexdigest()

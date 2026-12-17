@@ -64,6 +64,7 @@ _help: dict[str, dict] = {}          # 接管编号 → 状态
 _gates: dict[int, asyncio.Event] = {}  # 槽位 → 未接管时 set；接管期间 clear，暂停模型操作
 _lock = asyncio.Lock()
 _native_owners: dict[str, dict] = {}  # Trusted native adapter registrations, never model-selected owners.
+_start_locks: dict[int, asyncio.Lock] = {}
 
 
 def session_client(session_id: str) -> str:
@@ -147,6 +148,11 @@ async def _resource_check() -> tuple[bool, str]:
 
 
 async def start_slot(slot: int) -> None:
+    async with _start_locks.setdefault(slot, asyncio.Lock()):
+        await _start_slot(slot)
+
+
+async def _start_slot(slot: int) -> None:
     if await _version(slot):
         return
     ok, detail = await _resource_check()
@@ -154,6 +160,7 @@ async def start_slot(slot: int) -> None:
         raise RuntimeError(f"内存不足，暂不启动共享浏览器：{detail}")
     profile = BASE / f"slot-{slot}"
     profile.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _last_used[slot] = time.time()  # A slow cold start must not look like an abandoned idle slot.
     width, height = SCREEN.split("x")
     chrome = [chrome_binary(), f"--remote-debugging-port={cdp_port(slot)}", "--remote-debugging-address=127.0.0.1",
               f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
@@ -175,12 +182,12 @@ async def start_slot(slot: int) -> None:
                                "--property=KillMode=control-group", "/bin/bash", "-c", script)
         if code != 0:
             raise RuntimeError(f"启动浏览器槽位 {slot} 失败：{out.strip()}")
-    for _ in range(100):
+    for _ in range(300):
         if await _version(slot):
             break
         await asyncio.sleep(0.2)
     else:
-        raise RuntimeError(f"浏览器槽位 {slot} 启动后 20 秒内没有响应")
+        raise RuntimeError(f"浏览器槽位 {slot} 启动后 60 秒内没有响应")
     await import_identity(slot)
     log.info("[browser] 槽位 %s 已启动 %s cdp=%s", slot, "桌面" if IS_MAC else f"display=:{display(slot)}", cdp_port(slot))
 
@@ -606,6 +613,7 @@ async def handle_version(request: web.Request) -> web.Response:
     upstream = info.get("webSocketDebuggerUrl", "")
     path = upstream.split(f":{cdp_port(slot)}", 1)[-1]
     info["webSocketDebuggerUrl"] = f"ws://{request.host}/browser/cdp/{client}/ws?path={path}"
+    _schedule_release(slot, client)  # Also release a handshake that never establishes its WebSocket.
     return web.json_response(info)
 
 

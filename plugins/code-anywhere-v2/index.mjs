@@ -78,6 +78,9 @@ export default {
       add('browser_help_status',
         'Check your own browser takeover request. After done, take a fresh browser_snapshot before continuing; waiting is not approval or completion.',
         { help_id: string }, ['help_id'], 'browser', (i) => ({ help_id: i.help_id }))
+      add('browser_resource_check',
+        'Check resources on the deployment host before using its shared browser pool. Read-only; starts no browser. This also works in remote Node projects without server shell access. The browser pool independently enforces its fixed slot limit and available-memory guard at startup.',
+        {}, [], 'browser', () => ({}))
     }))
     registrations.push(await ctx.session.hook('context', async (event) => {
       const lastUser = [...event.messages].reverse().find((m) => m.role === 'user')

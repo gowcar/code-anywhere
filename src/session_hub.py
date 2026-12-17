@@ -378,6 +378,10 @@ class SessionHub:
                     'delivery': 'steer', 'metadata': {'code_anywhere_browser_help': help_id}})
                 self.client.runtime.wake.set()
 
+        if tool == 'browser_resource_check':
+            ok, detail = await browser_pool._resource_check()
+            return {'status': 'ok' if ok else 'unavailable', 'detail': detail,
+                    'scope': 'deployment-host shared browser pool; fixed slot limit and available memory guard'}
         if tool == 'browser_request_help':
             reason = arguments.get('reason', '')
             if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
@@ -398,7 +402,7 @@ class SessionHub:
             if operation == 'browser':
                 from src.native_browser import TOOLS
                 tool = context.get('tool')
-                if tool not in TOOLS | {'browser_request_help', 'browser_help_status'}:
+                if tool not in TOOLS | {'browser_request_help', 'browser_help_status', 'browser_resource_check'}:
                     raise PermissionError('Unknown native browser execution tool')
                 source = await self.source_native(context)
                 return web.json_response(await self.browser_request(source, tool, body.get('arguments', {})))

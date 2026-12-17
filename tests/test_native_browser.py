@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -88,6 +89,25 @@ for raw in sys.stdin:
             await peer.call('browser_click', {'ref': 'e1'})
         self.assertEqual(count.read_text(), 'one execution')
         self.assertIsNone(peer.process)
+
+    async def test_cold_browser_can_take_more_than_twenty_seconds_to_become_ready(self):
+        with patch.object(pool, '_version', AsyncMock(side_effect=[None] * 105 + [{'Browser': 'Chrome'}])), \
+                patch.object(pool, '_resource_check', AsyncMock(return_value=(True, ''))), \
+                patch.object(pool, '_run', AsyncMock(return_value=(0, ''))), \
+                patch.object(pool, 'import_identity', AsyncMock()), \
+                patch.object(pool, 'chrome_binary', return_value='/chrome'), \
+                patch.object(pool.asyncio, 'sleep', AsyncMock()):
+            await pool.start_slot(1)
+            pool.import_identity.assert_awaited_once_with(1)
+            self.assertGreater(pool._last_used[1], 0)
+
+    async def test_cdp_handshake_without_websocket_still_schedules_release(self):
+        with patch.object(pool, 'acquire', AsyncMock(return_value=1)), \
+                patch.object(pool, '_version', AsyncMock(return_value={'webSocketDebuggerUrl':'ws://127.0.0.1:9321/devtools/browser/test'})), \
+                patch.object(pool, '_schedule_release') as release:
+            response=await pool.handle_version(SimpleNamespace(match_info={'client':'native-test'},host='127.0.0.1:5000'))
+            self.assertEqual(response.status,200)
+            release.assert_called_once_with(1,'native-test')
 
     async def test_native_help_uses_thread_topic_and_never_another_project_session(self):
         client = pool.session_client(self.a['session_id'])
