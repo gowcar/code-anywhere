@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -24,15 +25,20 @@ class Provisioner:
 
     @staticmethod
     async def ssh(host, payload):
-        source = Path(bootstrap.__file__).read_text()
+        source = base64.b64encode(Path(bootstrap.__file__).read_bytes()).decode('ascii')
+        # The account's SSH shell may be fish, whose single-quoted backslashes
+        # differ from POSIX sh. Keep source out of shell quoting entirely.
+        loader = 'import base64;exec(base64.b64decode("' + source + '"))'
         command = [*ssh_argv(host), shlex.join(['env',
-            'PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', 'python3', '-c', source])]
+            'PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin', 'python3', '-c', loader])]
         process = None
         try:
             process = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=4 * 1024 * 1024)
             out, error = await asyncio.wait_for(process.communicate(json.dumps(payload).encode()), timeout=75)
             if process.returncode:
+                if b'SyntaxError' in error:
+                    raise NodeProvisionError('bootstrap')
                 if b'Permission denied' in error:
                     raise NodeProvisionError('ssh_auth')
                 if b'Host key verification failed' in error or b'REMOTE HOST IDENTIFICATION' in error:

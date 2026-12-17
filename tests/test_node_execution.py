@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import sqlite3
 import tempfile
 import unittest
@@ -230,3 +231,26 @@ class ExecutionProvisionerTests(unittest.IsolatedAsyncioTestCase):
             runner.side_effect=NodeUnavailable('m4',uncertain=True)
             with self.assertRaises(NodeUnavailable):await provisioner.set_execution(data,'c'*32)
             self.assertEqual(before,{p:p.read_bytes() for p in paths})
+
+
+class ProvisioningShellTests(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(shutil.which('fish'), 'fish is needed for the actual remote-shell regression')
+    async def test_real_fish_preserves_python_source_escapes_in_ssh_bootstrap(self):
+        source = r'''import json,sys
+request=json.load(sys.stdin)
+def quoted(value):
+    return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"') + '"'
+print(json.dumps({'ok':True,'data':{'quoted':quoted('a\\b"c'),'action':request['action']}}))
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'bootstrap.py';path.write_text(source)
+            # The previous POSIX quoting really breaks under the user's shell.
+            command=shlex.join(['python3','-c',source])
+            old=await asyncio.create_subprocess_exec(shutil.which('fish'),'-c',command,
+                stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
+            _,error=await old.communicate(b'{"action":"inspect"}')
+            self.assertNotEqual(old.returncode,0);self.assertIn(b'SyntaxError',error)
+            with patch.object(bootstrap,'__file__',str(path)), \
+                 patch('src.node_agent.provision.ssh_argv',return_value=[shutil.which('fish'),'-c']):
+                result=await Provisioner.ssh('fixture',{'action':'inspect'})
+        self.assertEqual(result,{'quoted':json.dumps('a\\b"c'),'action':'inspect'})
