@@ -1,4 +1,6 @@
-# Buddy Connector 单项目接入交付（2026-12-17）
+# Buddy Connector 接入交付（2026-12-17）
+
+当前已按用户要求提升为本部署OpenCode全项目默认Google只读访问，原生ei-sdlc模型已真实读取此前401的Google Docs正文；最新范围、验收与使用方式见 `GLOBAL-GOOGLE-DOCS.md`。下文保留首轮单项目验证记录。
 
 原生 `work-codeanywhere` 验收项目已接通 Buddy 标准 HTTP MCP。Google 账号确认为 `kong@shopee.com`，真实原生模型经 `buddy_google_workspace` 成功执行 Gmail 和 Drive 各 1 条列表查询；两次 ok=true，回合 succeeded，验收 Session 已归档。
 

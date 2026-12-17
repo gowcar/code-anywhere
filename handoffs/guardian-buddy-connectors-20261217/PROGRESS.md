@@ -4,9 +4,9 @@
 
 ## 📍 当前位置
 
-2026-12-17 🟢 **Buddy 单项目接入已真实通过**：用户提供Token文件后安全保存至账号私有secrets目录（文件600/目录700，附件原件也收紧600）；原生 **work-codeanywhere 验收项目** 已通过标准 `.opencode/opencode.json` 热加载 Buddy MCP，真实账号kong@shopee.com，模型经buddy_google_workspace完成Gmail/Drive各1条列表查询，均ok、回合succeeded，验收Session归档。四核心服务active、两health200，原生PID与17个既有pane/PID保持；未重启/部署/业务写入，issue待办空。稳定证据wiki/personal-connectors-buddy-20261217.md，私有state/buddy-connectors-20261217/；产品交付与配置模板已整理在handoffs/guardian-buddy-connectors-20261217/，本轮无产品代码发布。
+2026-12-17 🟢 **Buddy Google读取已改为本部署OpenCode全局默认**：用户明确授权全部现有/新项目，实际XDG全局MCP及Docs指引已热加载，ei-sdlc/misc/work-codeanywhere及源码项目均connected。ei-sdlc原401来自webfetch直抓私有链接；同一份Docs经Buddy正文过滤真实读取102299字符，原生ei-sdlc独立模型亦get_document大响应失败→docs.request过滤正文成功，已归档验收Session；三个现有项目原Session Google权限均allow，work旧ask仅追加Google allow，原规则保持。Token仍只在账号私有文件；无重启，四核心PID及17个既有pane/PID保持，两health200。私有state/buddy-global-google-docs-20261217/；稳定交付wiki/buddy-global-google-docs-20261217.md及产品handoffs/guardian-buddy-connectors-20261217/GLOBAL-GOOGLE-DOCS.md；配置及真实验收完成，产品交付记录随本次提交保存。
 
-**范围与下一步**：当前仅上述原生验收项目启用，其他原生项目、m4本机CLI和独立Codex/Claude CLI未装配；真实目录14工具全为readOnlyHint，SeaTalk未调用，SPACE/Confluence未对外开放。TG「我的连接」及通用项目启停仍是后续产品工作，不能说全局整合完成。若用户要用于具体业务项目，在该项目标准配置引用现有私有Token，再做该项目只读验证；不重做Google OAuth、不打印Token、不重复EI Files安装。发行版project_overlay默认关闭，尝试已移除，不开启全局实验flag。
+**使用与边界**：在原ei-sdlc会话直接说“通过Buddy重新读取刚才那份Google Docs，继续对照分析”；无需再逐项目授权。所有项目共享同一Buddy Token/原生进程，Buddy服务端认证和只读限制+原生工具权限是真实控制，prompt仅指导Docs走正确工具；没有项目OS级凭据隔离，Full同账号Agent可读600凭据文件，已向用户说明。全局规则默认仅允许Google工具，Session自定义规则有优先级；独立CLI/TG统一账号管理不在本轮装配范围。
 
 2026-12-17 🟢 **当前值菜单5e11aec已main/origin并仅重启Guardian上线**，31相关通过，真实TG新面板按钮已确认名称m4、工作区尚未设置、连接seatalk-m4、执行权限可信Full、连接在线；未改节点设置，Runtime/Gateway/原生及全部Agent pane/PID保持。用户其余提问已查证：首图水平导航的四个顶部标签是已打开Session，左空白为阅读布局非列表区，可切侧边/列表导航；本次/nodes与按钮无CLI注入/停止事件，同一回合未终止，Agent须继续完成原问题，不能只追最后消息。“手动隐藏”仅用户主动不显示，不是已选/最近/收藏。证据wiki/ui-navigation-and-node-values-20261217.md，私有state/node-menu-current-values-20261217/deployment-result.json；手机效果待反馈。
 
@@ -60,6 +60,8 @@
 - 本轮稳定交付：wiki/v2-management-delivery-20261217.md；完整实施流水与旧决策：decisions/archive.md「2026-12-17 本轮实施与发布完整流水归档」。
 
 ## 📒 用户决策与约定
+
+- 2026-12-17：用户明确默认授权本次部署的OpenCode所有现有/以后项目请求Google Docs，复用Buddy已有只读Token，无需逐项目再次询问；其他独立CLI不在此次范围。
 
 - 2026-12-17：个人Connector优先统一放Buddy管理，Code Anywhere消费其MCP；先满足查看邮件/Google Drive。已有有效Google授权复用，对外Token仍需单独安全配置；不把SPACE/Confluence或所有设备CLI说成已接通。
 - 2026-12-16：先做节点，再基于完整实施优化memory；节点支持列表状态→详情维护→在节点建项目，全新设备逐步接入；此前“先别动手”边界已由实施指令解除。

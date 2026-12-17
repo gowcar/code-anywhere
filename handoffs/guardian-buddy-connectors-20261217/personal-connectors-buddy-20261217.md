@@ -1,6 +1,8 @@
 # 个人 Connector 统一复用 Buddy（2026-12-17）
 
-## 当前交付
+> 当前范围已于2026-12-17扩展为本部署OpenCode全部项目；最新交付见 `GLOBAL-GOOGLE-DOCS.md`。
+
+## 首轮单项目交付（历史）
 
 原生 **work-codeanywhere** 验收项目已接通 Buddy 标准 HTTP MCP；真实 Google 身份为 `kong@shopee.com`，模型完成 Gmail 和 Drive 各 1 条列表查询，两次工具均成功、回合 succeeded。验收 Session 已归档，没有向现有业务会话投递测试。
 
