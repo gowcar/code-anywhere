@@ -26,7 +26,7 @@ def main():
             plugins[index]=item;break
     else: plugins.append(item)
     private_json(args.config,doc)
-    print('Native collaboration and per-turn memory adapter configured; existing providers and permissions preserved.')
+    print('Native collaboration, per-turn memory and browser adapter configured; existing providers and permissions preserved.')
 
 
 if __name__=='__main__':main()

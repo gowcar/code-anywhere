@@ -11,6 +11,7 @@
   中转机上被临时让出端口的原有服务按原命令恢复。接管期间暂停模型对这个浏览器的操作。
 """
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -62,6 +63,13 @@ _last_used: dict[int, float] = {}
 _help: dict[str, dict] = {}          # 接管编号 → 状态
 _gates: dict[int, asyncio.Event] = {}  # 槽位 → 未接管时 set；接管期间 clear，暂停模型操作
 _lock = asyncio.Lock()
+_native_owners: dict[str, dict] = {}  # Trusted native adapter registrations, never model-selected owners.
+
+
+def session_client(session_id: str) -> str:
+    if session_id.startswith('opencode:'):
+        return 'native-' + hashlib.sha256(session_id.encode()).hexdigest()[:32]
+    return '-'.join(session_id.split(':')[-2:])
 
 
 def display(slot: int) -> int:
@@ -385,6 +393,8 @@ def lease_of(client: str) -> int | None:
 
 async def _owner(client: str) -> dict:
     """client = CLI 进程的 pid-启动时间，对应会话列表里 backend:pane:pid:start。"""
+    if client.startswith('native-'):
+        return _native_owners.get(client, {})
     from src import agent_sessions
     pid_start = client.split("-", 1)
     for session in await agent_sessions.discover():
@@ -407,7 +417,7 @@ async def acquire(client: str) -> int:
             owner = await _owner(client)
             _leases[slot] = {"client": client, "session_id": owner.get("session_id"), "cwd": owner.get("cwd"),
                              "project": owner.get("project"), "since": time.time(), "conns": 0,
-                             "release_task": None}
+                             "release_task": None, "topic": owner.get('topic'), "notify": owner.get('notify')}
             log.info("[browser] 槽位 %s 租给 %s（%s）", slot, client, owner.get("project"))
         lease = _leases[slot]
         if lease.get("release_task"):
@@ -914,7 +924,7 @@ async def _start_item(kind: str, slot: int, topic: int, reason: str, **extra) ->
 async def request_help(source_session_id: str, reason: str) -> dict:
     if not help_available():
         return {"status": "unavailable", "detail": "这台机器缺少远程查看组件（cloudflared / noVNC），告诉用户运行 ./setup --only browser"}
-    client = "-".join(source_session_id.split(":")[-2:])
+    client = session_client(source_session_id)
     slot = lease_of(client)
     if slot is None:
         return {"status": "not_leased", "detail": "你还没有在用共享浏览器：先用浏览器工具打开需要用户操作的页面，再请求帮忙"}
@@ -924,7 +934,8 @@ async def request_help(source_session_id: str, reason: str) -> dict:
     from src import projects, config
     from src.api_server import _bot
     lease = _leases[slot]
-    topic = projects.get_topic(lease.get("cwd") or "")
+    # A native Thread has its own Topic; never substitute another Thread in the same project.
+    topic = lease.get('topic') if source_session_id.startswith('opencode:') else projects.get_topic(lease.get("cwd") or "")
     if (not topic and config.GUARDIAN_THREAD_ID and lease.get('cwd')
             and Path(lease['cwd']).resolve() == config.GUARDIAN_WORKSPACE.resolve()):
         # Guardian is deliberately absent from Runtime's project bindings.
@@ -932,7 +943,8 @@ async def request_help(source_session_id: str, reason: str) -> dict:
     if not _bot or not topic:
         return {"status": "unavailable", "detail": "这个项目没有绑定 TG Thread，无法通知用户"}
     try:
-        help_id, _ = await _start_item("help", slot, topic, reason, client=client, session_id=lease.get("session_id"))
+        help_id, _ = await _start_item("help", slot, topic, reason, client=client,
+            session_id=lease.get("session_id"), native_notify=lease.get('notify'))
     except Exception as exc:
         return {"status": "failed", "detail": str(exc)}
     return {"status": "waiting", "help_id": help_id,
@@ -1015,8 +1027,11 @@ async def finish_help(help_id: str, status: str, notify: bool = True) -> None:
                 "timeout": f"用户没有在 {HELP_TIMEOUT // 60} 分钟内完成共享浏览器里的操作（{item['reason']}），远程查看已关闭；需要时可重新请求。"}.get(status)
         if text:
             try:
-                await agent_sessions.send_message(item["session_id"], text, f"browser-help-{help_id}",
-                                                  sender="code-anywhere", urgent=True)
+                if item.get('native_notify'):
+                    await item['native_notify'](help_id, text)
+                else:
+                    await agent_sessions.send_message(item["session_id"], text, f"browser-help-{help_id}",
+                                                      sender="code-anywhere", urgent=True)
             except Exception:
                 log.warning("[browser] 通知会话失败", exc_info=True)
     log.info("[browser] %s 结束：%s", help_id, status)
@@ -1053,7 +1068,7 @@ async def complete_from_callback(help_id: str, status: str) -> bool:
 def status() -> dict:
     return {"slots": SLOTS, "help_available": help_available(),
             "mode": view_mode(),
-            "leases": {slot: {k: v for k, v in lease.items() if k != "release_task"} for slot, lease in _leases.items()},
+            "leases": {slot: {k: v for k, v in lease.items() if k not in {"release_task", "notify"}} for slot, lease in _leases.items()},
             "help": {k: help_status(k) for k in _help}}
 
 

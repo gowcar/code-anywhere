@@ -52,7 +52,7 @@ async def run() -> None:
             from src import agent_sessions
             from src.session_hub import SessionHub
             session_hub = SessionHub(client,config.PROCESS_STATE_DIR/'collaboration.sqlite3',
-                key_file=config.PROCESS_STATE_DIR/'native-adapter.key')
+                key_file=config.PROCESS_STATE_DIR/'native-adapter.key', bindings=opencode.store)
             agent_sessions.hub = session_hub
 
     original_post_init = app.post_init
@@ -88,6 +88,7 @@ async def run() -> None:
         if session_hub:
             from src import agent_sessions
             agent_sessions.hub = None
+            await session_hub.browser.close()
             session_hub.close()
         await stop_watchers()
         await worker.close()

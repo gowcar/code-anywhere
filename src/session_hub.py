@@ -70,7 +70,7 @@ class NativeAuth:
 
 
 class SessionHub:
-    def __init__(self, client, path, *, key_file):
+    def __init__(self, client, path, *, key_file, bindings=None):
         self.client, self.store = client, client.store
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,6 +84,9 @@ class SessionHub:
         ''')
         self.auth = NativeAuth(key_file)
         self.locks = {}
+        from src.native_browser import NativeBrowser
+        self.browser = NativeBrowser()
+        self.bindings = bindings
 
     def close(self):
         self.db.close()
@@ -364,11 +367,41 @@ class SessionHub:
             raise PermissionError('Request is not addressed to this session')
         return await self.send(source,parent['source'],text,request_id,reply_to=parent_id,details_path=details_path)
 
+    async def browser_request(self, source, tool, arguments):
+        from src import browser_pool
+        thread = self.thread(source['session_id'])
+
+        async def notify(help_id, text):
+            current = self.thread(source['session_id'])
+            if current:
+                self.store.enqueue(current, {'id': 'msg_ca_browser_' + help_id, 'text': text,
+                    'delivery': 'steer', 'metadata': {'code_anywhere_browser_help': help_id}})
+                self.client.runtime.wake.set()
+
+        if tool == 'browser_request_help':
+            reason = arguments.get('reason', '')
+            if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+                raise ValueError('A short browser help reason is required')
+            return await browser_pool.request_help(source['session_id'], reason)
+        if tool == 'browser_help_status':
+            return self.browser.help_status(source, arguments['help_id'])
+        bound = next((row for row in self.bindings.threads()
+                      if row['session_id'] == thread['canonical_sid']), None) if self.bindings else None
+        return await self.browser.call(source, tool, arguments,
+            topic=bound['topic_id'] if bound else None, notify=notify)
+
     async def native_request(self, request):
         from aiohttp import web
         try:
             raw=await request.read();self.auth.verify(raw,request.headers);body=json.loads(raw)
             operation=body.get('operation');context=body.get('context',{})
+            if operation == 'browser':
+                from src.native_browser import TOOLS
+                tool = context.get('tool')
+                if tool not in TOOLS | {'browser_request_help', 'browser_help_status'}:
+                    raise PermissionError('Unknown native browser execution tool')
+                source = await self.source_native(context)
+                return web.json_response(await self.browser_request(source, tool, body.get('arguments', {})))
             if operation=='memory_context':
                 source=await self.source_native(context,require_call=False)
                 execution = node_execution_context(source['brain'])
@@ -395,3 +428,5 @@ class SessionHub:
             return web.json_response({'error':str(exc)},status=403)
         except (ValueError,TypeError,KeyError) as exc:
             return web.json_response({'error':str(exc)},status=400)
+        except RuntimeError as exc:
+            return web.json_response({'error':str(exc)},status=503)

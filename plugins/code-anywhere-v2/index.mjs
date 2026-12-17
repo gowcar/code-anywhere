@@ -24,6 +24,7 @@ export default {
       return result
     }
     const string = { type: 'string' }
+    const browserCatalog = JSON.parse(await readFile(new URL('./browser-tools.json', import.meta.url), 'utf8'))
     const identity = (execution, tool) => ({
       session_id: execution.sessionID, message_id: execution.messageID, call_id: execution.id, tool,
     })
@@ -33,7 +34,7 @@ export default {
         input: { type: 'object', properties, required, additionalProperties: false },
         options: { codemode: false },
         async execute(input, execution) {
-          const result = await request(operation, identity(execution, name), argumentsFor(input))
+          const result = await request(operation, identity(execution, name), argumentsFor(input), operation === 'browser' ? 115000 : 30000)
           return { content: JSON.stringify(result) }
         },
       })
@@ -56,6 +57,27 @@ export default {
         'Send a ONE-sentence answer explicitly associated with an incoming collaboration request. reply_to is its original request_id; request_id is a new unique ID for this reply. The platform chooses the verified original sender and follows native Thread rotation. Optional details_path transfers a Markdown snapshot from your own project. Use only for the incoming authorized request.',
         { reply_to: string, text: string, request_id: string, details_path: string },
         ['reply_to', 'text', 'request_id'], 'reply', (i) => ({ parent_id: i.reply_to, text: i.text, request_id: i.request_id, details_path: i.details_path }))
+      for (const tool of browserCatalog.tools) editor.add({
+        name: tool.name,
+        description: tool.description + '\nUses this native Thread\'s headed shared-browser lease. Use only for authorized real web interactions when API/CLI/fetch cannot do the task; never for routine research or reading documents. Login state is shared across projects. Do not log out or clear browser data.',
+        input: tool.inputSchema,
+        options: { codemode: false },
+        async execute(input, execution) {
+          const result = await request('browser', identity(execution, tool.name), input, 115000)
+          if (result.isError) throw new Error(result.content?.filter((p) => p.type === 'text').map((p) => p.text).join('\n') || 'Browser tool failed')
+          return { content: (result.content ?? []).flatMap((part) => {
+            if (part.type === 'text') return [{ type: 'text', text: part.text }]
+            if (part.type === 'image') return [{ type: 'file', uri: `data:${part.mimeType};base64,${part.data}`, mime: part.mimeType }]
+            return [{ type: 'text', text: JSON.stringify(part) }]
+          }) }
+        },
+      })
+      add('browser_request_help',
+        'Ask the user to operate your SAME browser for login, SSO, CAPTCHA or 2FA. First open the required page with browser tools. Sends a TG takeover button to this logical Thread and pauses browser actions during human control. Never ask for passwords or verification codes in chat. No sender or project argument is accepted.',
+        { reason: string }, ['reason'], 'browser', (i) => ({ reason: i.reason }))
+      add('browser_help_status',
+        'Check your own browser takeover request. After done, take a fresh browser_snapshot before continuing; waiting is not approval or completion.',
+        { help_id: string }, ['help_id'], 'browser', (i) => ({ help_id: i.help_id }))
     }))
     registrations.push(await ctx.session.hook('context', async (event) => {
       const lastUser = [...event.messages].reverse().find((m) => m.role === 'user')

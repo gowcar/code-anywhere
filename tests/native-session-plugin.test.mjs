@@ -25,7 +25,9 @@ test('engine adapter signs real execution identity and refreshes memory from cur
     calls.push(body)
     response.setHeader('Content-Type', 'application/json')
     response.statusCode = unavailable ? 503 : 200
-    response.end(JSON.stringify(unavailable ? { error: 'offline' } : body.operation === 'memory_context' ? { summary } : { status: 'accepted' }))
+    response.end(JSON.stringify(unavailable ? { error: 'offline' } : body.operation === 'memory_context' ? { summary }
+      : body.operation === 'browser' ? { content: [{ type: 'text', text: 'page ready' }, { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' }] }
+        : { status: 'accepted' }))
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const tools = new Map()
@@ -38,7 +40,8 @@ test('engine adapter signs real execution identity and refreshes memory from cur
   }
   try {
     const close = await plugin.setup(context)
-    assert.equal(tools.size, 5)
+    assert.equal(tools.size, 51)
+    assert.equal(tools.has('browser_close'), false)
     const execution = { sessionID: 'ses_actual', messageID: 'msg_actual', id: 'call_actual' }
     await tools.get('ca_sessions_send').execute({ session_id: 'opencode:target', text: '请只读检查。',
       request_id: 'request-1', source_session_id: 'ses_forged', urgent: true }, execution)
@@ -46,6 +49,14 @@ test('engine adapter signs real execution identity and refreshes memory from cur
     assert.equal(calls[0].operation, 'send')
     assert.equal(calls[0].arguments.source_session_id, undefined)
     assert.equal(calls[0].arguments.urgent, undefined)
+    const browserResult = await tools.get('browser_navigate').execute({ url: 'http://localhost/fixture', session_id: 'forged' }, execution)
+    assert.equal(calls.at(-1).operation, 'browser')
+    assert.equal(calls.at(-1).context.session_id, 'ses_actual')
+    assert.equal(calls.at(-1).context.tool, 'browser_navigate')
+    assert.deepEqual(browserResult.content[1], { type: 'file', uri: 'data:image/png;base64,aW1hZ2U=', mime: 'image/png' })
+    await tools.get('browser_request_help').execute({ reason: '请登录' }, execution)
+    assert.equal(calls.at(-1).context.tool, 'browser_request_help')
+    assert.deepEqual(calls.at(-1).arguments, { reason: '请登录' })
     const makeEvent = () => ({ sessionID: 'ses_actual', system: [], messages: [{ role: 'user', content: [{ type: 'text', text: '节点管理' }] }] })
     let event = makeEvent(); await hooks.get('context')(event)
     assert.equal(event.system[0].text, 'ACTIVE_MEMORY_V1')

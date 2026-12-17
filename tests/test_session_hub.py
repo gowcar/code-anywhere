@@ -130,6 +130,23 @@ class SessionHubTests(unittest.IsolatedAsyncioTestCase):
         self.native.sessions['ses_old']['time']['archived']=1
         with self.assertRaises(ValueError): await self.hub.source_native(context)
 
+    async def test_browser_dispatch_verifies_running_tool_and_ignores_model_selected_owner(self):
+        context={'session_id':'ses_old','message_id':'msg_browser','call_id':'call_browser','tool':'browser_navigate'}
+        self.native.messages['ses_old'].append({'id':'msg_browser','type':'assistant','content':[
+            {'type':'tool','id':'call_browser','name':'browser_navigate','state':{'status':'running'}}]})
+        arguments={'url':'http://localhost/fixture','session_id':'opencode:forged'}
+        raw=json.dumps({'operation':'browser','context':context,'arguments':arguments}).encode()
+        request=SimpleNamespace(read=AsyncMock(return_value=raw),headers={})
+        with patch.object(self.hub.auth,'verify'), patch.object(self.hub.browser,'call',AsyncMock(return_value={'content':[]})) as call:
+            response=await self.hub.native_request(request)
+            self.assertEqual(response.status,200)
+            self.assertEqual(call.await_args.args[0]['session_id'],self.target)
+            self.assertEqual(call.await_args.args[1],'browser_navigate')
+            forged={**context,'call_id':'not-running'}
+            request.read.return_value=json.dumps({'operation':'browser','context':forged,'arguments':arguments}).encode()
+            self.assertEqual((await self.hub.native_request(request)).status,403)
+            self.assertEqual(call.await_count,1)
+
     async def test_authentication_rejects_changed_body_bad_signatures_and_replay(self):
         auth=self.hub.auth;stamp=str(int(time.time()));nonce='a'*32;raw=b'{"operation":"list"}'
         signature=hmac.new(auth.key,stamp.encode()+b'\n'+nonce.encode()+b'\n'+raw,hashlib.sha256).hexdigest()
