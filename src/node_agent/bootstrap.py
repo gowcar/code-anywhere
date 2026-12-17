@@ -108,6 +108,8 @@ def inspect(request):
     value = request.get('workspace_root', '~/workspace')
     root = workspace(value) if value is not None else None
     return {'identity': identity(), 'node_id': doc.get('node_id'), 'home': str(Path.home()),
+            'execution_mode': doc.get('execution_mode', 'project'),
+            'execution_revision': doc.get('execution_revision', 0),
             'hostname': socket.gethostname(), 'system': platform.system(),
             'workspace_root': str(root) if root is not None else None, 'shell_sandbox': platform.system() == 'Darwin' and
             Path('/usr/bin/sandbox-exec').is_file()}
@@ -198,6 +200,21 @@ def register(request):
     if doc.get('node_id', nid) != nid or doc.get('identity', info['identity']) != info['identity']:
         raise Failure('identity')
     idle()
+    release = install_release(request)
+    root = Path(info['workspace_root'])
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    doc.update(node_id=nid, name=request['name'], identity=info['identity'],
+               workspace_root=str(root), registration_id=request['operation_id'])
+    doc.setdefault('projects', {})
+    write_json(config_path(), doc)
+    ready = service(release, nid)
+    return {**info, 'node_id': nid, 'release': str(release), 'python': sys.executable,
+            'socket': str(Path.home() / '.local/run/code-anywhere/node.sock'), 'ready': ready}
+
+
+def install_release(request):
+    if not re.fullmatch('[a-f0-9]{24}', request['revision']):
+        raise Failure('invalid')
     release = Path.home() / '.local/share/code-anywhere/node-agent/releases' / request['revision']
     for name, item in request['files'].items():
         path = Path(name)
@@ -212,15 +229,44 @@ def register(request):
             raise Failure('identity')
         target.write_bytes(data)
         target.chmod(0o600)
-    root = Path(info['workspace_root'])
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    doc.update(node_id=nid, name=request['name'], identity=info['identity'],
-               workspace_root=str(root), registration_id=request['operation_id'])
-    doc.setdefault('projects', {})
-    write_json(config_path(), doc)
-    ready = service(release, nid)
-    return {**info, 'node_id': nid, 'release': str(release), 'python': sys.executable,
-            'socket': str(Path.home() / '.local/run/code-anywhere/node.sock'), 'ready': ready}
+    return release
+
+
+def execution(request):
+    """Owner-only administration, never available through the model's node MCP."""
+    doc = config()
+    if (identity() != request['identity'] or str(Path.home()) != request['home'] or
+            doc.get('node_id') != request['node_id']):
+        raise Failure('identity')
+    mode = request['execution_mode']
+    if mode not in {'project', 'trusted_full'} or not re.fullmatch('[a-f0-9]{32}', request['operation_id']):
+        raise Failure('invalid')
+    revision = doc.get('execution_revision', 0)
+    repeated = doc.get('execution_operation') == request['operation_id'] and doc.get('execution_mode', 'project') == mode
+    if not repeated and (revision != request['expected_revision'] or
+                         doc.get('execution_mode', 'project') != request['expected_mode']):
+        raise Failure('stale_execution')
+    try:
+        ready = health()
+    except (Failure, OSError, ValueError):
+        ready = {}
+    upgraded = 'execution-mode-v1' not in ready.get('features', [])
+    if upgraded:
+        idle()
+        release = install_release(request)
+        ready = service(release, request['node_id'])
+        if 'execution-mode-v1' not in ready.get('features', []):
+            raise Failure('service')
+    if not repeated:
+        doc.update(execution_mode=mode, execution_revision=revision + 1,
+                   execution_operation=request['operation_id'])
+        write_json(config_path(), doc)
+    ready = health()
+    if (ready.get('node_id') != request['node_id'] or ready.get('execution_mode') != mode or
+            ready.get('execution_revision') != doc['execution_revision']):
+        raise Failure('service')
+    return {'node_id': request['node_id'], 'execution_mode': mode,
+            'execution_revision': doc['execution_revision'], 'agent_upgraded': upgraded, 'ready': ready}
 
 
 def configure(request):
@@ -332,7 +378,7 @@ def handle(request):
             return {**info, 'ready': ready}
         except (OSError, ValueError):
             raise Failure('service')
-    if action not in {'register', 'create_project', 'configure'}:
+    if action not in {'register', 'create_project', 'configure', 'execution'}:
         raise Failure('invalid')
     lock = Path.home() / '.local/state/code-anywhere/node-provision.lock'
     lock.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -342,7 +388,8 @@ def handle(request):
             fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Failure('busy')
-        return {'register': register, 'create_project': create_project, 'configure': configure}[action](request)
+        return {'register': register, 'create_project': create_project, 'configure': configure,
+                'execution': execution}[action](request)
 
 
 def main():

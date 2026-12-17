@@ -45,7 +45,7 @@ class Provisioner:
             return result['data']
         except (ConnectionError, OSError, ValueError, asyncio.TimeoutError):
             raise NodeUnavailable(payload.get('node_id', host if isinstance(host, str) else host['host']),
-                uncertain=process is not None and payload['action'] in {'register', 'create_project', 'configure'}) from None
+                uncertain=process is not None and payload['action'] in {'register', 'create_project', 'configure', 'execution'}) from None
         finally:
             if process and process.returncode is None:
                 process.kill()
@@ -197,11 +197,13 @@ class Provisioner:
             doc = load_config(path)
         else:
             capabilities = ['node.info', 'fs.read', 'fs.write']
-            if node['shell_sandbox']:
+            if node['shell_sandbox'] or node.get('execution_mode') == 'trusted_full':
                 capabilities.append('shell.run')
             ssh = [*ssh_argv(transport(node)), shlex.join(['env', 'PYTHONPATH=' + node['remote_release'], node['remote_python'],
                                                 '-m', 'src.node_agent', 'bridge', '--socket', node['socket']])]
             doc = {'node_id': node_id, 'project_id': project, 'ssh_command': ssh, 'local_release': node['local_release'],
+                   'execution_mode': node.get('execution_mode', 'project'),
+                   'execution_revision': node.get('execution_revision', 0),
                    'provisioning': {'operation_id': operation_id, 'status': 'pending'},
                    'projects': {project: {'enabled': True, 'secret': secrets.token_urlsafe(48),
                                          'roots': [remote], 'capabilities': capabilities}}}
@@ -241,3 +243,34 @@ class Provisioner:
         return {'node_id': node_id, 'node_name': node['name'], 'remote_directory': remote,
                 'node_config': str(path), 'project_id': project,
                 'brain': {'node_config': str(path), 'path': remote + '/recon/PROGRESS.md'}}
+
+    async def set_execution(self, data, operation_id):
+        from .manage import inventory
+        from .policy import load_config, EXECUTION_MODES
+        node = self.registry.get(data['id'])
+        if not node:
+            raise NodeProvisionError('removed')
+        if data['execution_mode'] not in EXECUTION_MODES:
+            raise NodeProvisionError('invalid')
+        info = await self.inspect(transport(node), None)
+        if (info.get('node_id') != node['id'] or
+                (node.get('identity') and info['identity'] != node['identity']) or
+                (node.get('home') and info['home'] != node['home'])):
+            raise NodeProvisionError('identity')
+        await self.verify_existing_connection(node, {**node, **info})
+        revision, files = self.bundle()
+        reply = await self.runner(transport(node), {'action': 'execution', 'node_id': node['id'],
+            'identity': info['identity'], 'home': info['home'], 'operation_id': operation_id,
+            'execution_mode': data['execution_mode'], 'expected_mode': data['expected_mode'],
+            'expected_revision': data['expected_revision'], 'revision': revision, 'files': files})
+        if (reply.get('node_id') != node['id'] or reply.get('execution_mode') != data['execution_mode'] or
+                reply.get('ready', {}).get('execution_mode') != data['execution_mode']):
+            raise NodeProvisionError('identity')
+        release = self.publish_local(revision, files)
+        for item in inventory(self.registry.grants):
+            if item['node_id'] == node['id']:
+                doc = load_config(item['proxy_config'])
+                doc.update(execution_mode=reply['execution_mode'], execution_revision=reply['execution_revision'],
+                           local_release=str(release))
+                private_json(item['proxy_config'], doc)
+        return self.registry.save_execution(node['id'], reply['execution_mode'], reply['execution_revision'])

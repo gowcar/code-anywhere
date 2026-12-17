@@ -30,5 +30,6 @@ class NodeProvisionError(RuntimeError):
             'ssh_auth': 'SSH 公钥登录未通过；请在目标设备的对应用户下执行公钥安装命令，再重新检查。',
             'ssh_identity': 'SSH 主机密钥与已确认记录不一致，请核对设备身份后重新配置连接。',
             'removed': '所选节点已移除或尚未完成接入，请返回节点列表重新选择。',
+            'stale_execution': '执行权限已在别处变更；本次未覆盖。请返回节点详情，查看当前权限后重新选择。',
         }
         super().__init__(messages.get(code, '远程节点配置尚未完成，可检查连接后重试。'))

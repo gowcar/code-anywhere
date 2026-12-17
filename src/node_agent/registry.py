@@ -73,6 +73,7 @@ class NodeRegistry:
             nodes[nid].update(data.get('connections', {}).get(nid, {}))
         for node in nodes.values():
             node.setdefault('projects', [])
+            node.update(data.get('execution_settings', {}).get(node['id'], {}))
         return list(nodes.values())
 
     def get(self, node_id):
@@ -159,6 +160,19 @@ class NodeRegistry:
             data['nodes'].pop(node_id, None)
             data.setdefault('removed', {})[node_id] = node
             private_json(self.path, data)
+
+    def save_execution(self, node_id, mode, revision):
+        from .policy import EXECUTION_MODES
+        if mode not in EXECUTION_MODES or type(revision) is not int or revision < 0:
+            raise ValueError('Invalid execution settings')
+        with self.locked():
+            if not self.get(node_id):
+                raise ValueError('Node was removed')
+            data = self.document()
+            data.setdefault('execution_settings', {})[node_id] = {
+                'execution_mode': mode, 'execution_revision': revision}
+            private_json(self.path, data)
+        return self.get(node_id)
 
     def removed(self):
         return list(self.document().get('removed', {}).values())

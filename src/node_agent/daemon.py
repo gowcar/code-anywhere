@@ -18,7 +18,7 @@ import time
 import uuid
 
 from .policy import (MAX_FILE, MAX_FRAME, grant, load_config, require, restricted_parent,
-                     sandbox_profile, scoped_path, verify)
+                     sandbox_profile, scoped_path, verify, execution_grant, execution_mode)
 
 MAX_OUTPUT = 2 * 1024 * 1024
 
@@ -54,14 +54,18 @@ class NodeDaemon:
         self.server = None
 
     async def request(self, message):
+        config = load_config(self.config_path)
         if (set(message) == {'id', 'method', 'params'} and message.get('method') == 'node.health'
                 and message.get('params') == {} and isinstance(message.get('id'), str)
                 and len(message['id']) == 32):
             # Public identity only over an owner-only Unix socket. Provisioning
             # can verify a new service before any project grants exist.
-            return {'node_id': load_config(self.config_path)['node_id'], 'os': platform.system(),
+            return {'node_id': config['node_id'], 'os': platform.system(),
+                    'features': ['project-memory-v1', 'execution-mode-v1'],
+                    'execution_mode': execution_mode(config), 'execution_revision': config.get('execution_revision', 0),
                     'shell_sandbox': platform.system() == 'Darwin' and Path('/usr/bin/sandbox-exec').is_file()}
-        value = verify(message, load_config(self.config_path))
+        value = verify(message, config)
+        access = execution_grant(config, value)
         try:
             self.db.execute("INSERT INTO nonce VALUES(?,?)", (message["id"], time.time()))
             self.db.execute("DELETE FROM nonce WHERE created<?", (time.time() - 900,))
@@ -73,7 +77,8 @@ class NodeDaemon:
             require(value, method)
             return {"node_id": load_config(self.config_path)["node_id"], "os": platform.system(),
                     "project_id": project, "roots": value["roots"], "capabilities": value["capabilities"],
-                    "features": ["project-memory-v1"],
+                    "features": ["project-memory-v1", "execution-mode-v1"],
+                    "execution_mode": access['execution_mode'], "execution_revision": access['execution_revision'],
                     "shell_sandbox": platform.system() == "Darwin" and Path("/usr/bin/sandbox-exec").exists()}
         if method in {'memory.read', 'memory.write'}:
             require(value, 'fs.write' if method == 'memory.write' else 'fs.read')
@@ -89,7 +94,7 @@ class NodeDaemon:
                 os.close(parent)
         if method == "fs.read":
             require(value, method)
-            parent, name = restricted_parent(value, params["path"])
+            parent, name = restricted_parent(access, params["path"])
             try:
                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
                 with os.fdopen(fd, "rb") as f:
@@ -110,7 +115,7 @@ class NodeDaemon:
             content = params["content"].encode()
             if len(content) > MAX_FILE:
                 raise ValueError("Write exceeds 512 KiB")
-            parent, name = restricted_parent(value, params["path"])
+            parent, name = restricted_parent(access, params["path"])
             tmp = ".ca-node-" + uuid.uuid4().hex
             try:
                 mode = 0o600
@@ -134,7 +139,7 @@ class NodeDaemon:
                 os.close(parent)
         if method in {"shell.start", "usb.inspect"}:
             require(value, "shell.run" if method == "shell.start" else method)
-            cwd, _ = scoped_path(value, params.get("cwd", value["roots"][0]), real=True)
+            cwd, _ = scoped_path(access, params.get("cwd", value["roots"][0]), real=True)
             if not cwd.is_dir():
                 raise ValueError("Working directory does not exist")
             timeout = params.get("timeout", 300)
@@ -146,7 +151,7 @@ class NodeDaemon:
                 command = params["command"]
                 if not isinstance(command, str) or not command.strip() or len(command) > 32768:
                     raise ValueError("A command of at most 32 KiB is required")
-            if platform.system() != "Darwin" or not Path("/usr/bin/sandbox-exec").is_file():
+            if access['execution_mode'] != 'trusted_full' and (platform.system() != "Darwin" or not Path("/usr/bin/sandbox-exec").is_file()):
                 raise PermissionError("Scoped shell requires the macOS sandbox; no unrestricted fallback")
             if len(self.tasks) >= 4:
                 raise RuntimeError("Node already has four active jobs")
@@ -155,7 +160,7 @@ class NodeDaemon:
                             (job, project, str(cwd), time.time()))
             self.db.commit()
             capability = "shell.run" if method == "shell.start" else "usb.inspect"
-            self.tasks[job] = asyncio.create_task(self.run_job(job, project, value, cwd, command, timeout, capability))
+            self.tasks[job] = asyncio.create_task(self.run_job(job, project, access, cwd, command, timeout, capability))
             self.tasks[job].add_done_callback(lambda _, key=job: self.tasks.pop(key, None))
             return {"job_id": job, "status": "running"}
         if method in {"job.status", "job.cancel"}:
@@ -209,7 +214,12 @@ class NodeDaemon:
         async def monitor():
             while True:
                 await asyncio.sleep(0.5)
-                current = grant(load_config(self.config_path), project)
+                config = load_config(self.config_path)
+                current = execution_grant(config, grant(config, project))
+                if (value['execution_mode'] == 'trusted_full' and
+                        (current['execution_mode'] != 'trusted_full' or
+                         current['execution_revision'] != value['execution_revision'])):
+                    raise PermissionError('Full execution permission was changed')
                 require(current, capability)
                 scoped_path(current, str(cwd), real=True)
                 for original_root in value["roots"]:
@@ -220,11 +230,17 @@ class NodeDaemon:
         watcher = asyncio.create_task(monitor())
         drains = []
         try:
-            profile = sandbox_profile([Path(x).resolve() for x in value["roots"]], temporary.resolve(), Path.home())
-            environment = {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            full = value['execution_mode'] == 'trusted_full'
+            environment = {**({k: v for k, v in os.environ.items() if k != 'PYTHONPATH'} if full else {}),
+                           "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" +
+                                   ((':' + os.environ['PATH']) if full and os.environ.get('PATH') else ''),
                            "HOME": str(Path.home()), "TMPDIR": str(temporary), "LANG": "en_US.UTF-8"}
+            argv = ["/bin/sh", "-c", command]
+            if not full:
+                profile = sandbox_profile([Path(x).resolve() for x in value["roots"]], temporary.resolve(), Path.home())
+                argv = ["/usr/bin/sandbox-exec", "-p", profile, *argv]
             process = await asyncio.create_subprocess_exec(
-                "/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", command,
+                *argv,
                 cwd=str(cwd), env=environment, stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True)
             self.processes[job] = process

@@ -12,6 +12,21 @@ import uuid
 MAX_FRAME = 2 * 1024 * 1024
 MAX_FILE = 512 * 1024
 CAPABILITIES = {"node.info", "fs.read", "fs.write", "shell.run", "usb.inspect"}
+EXECUTION_MODES = {"project", "trusted_full"}
+
+
+def execution_mode(config):
+    mode = config.get("execution_mode", "project")
+    if mode not in EXECUTION_MODES:
+        raise PermissionError("Unknown node execution mode")
+    return mode
+
+
+def execution_grant(config, value):
+    """Only the owner's node configuration can expand execution scopes."""
+    mode = execution_mode(config)
+    return {**value, "roots": ["/"] if mode == "trusted_full" else value["roots"],
+            "execution_mode": mode, "execution_revision": config.get("execution_revision", 0)}
 
 
 def load_config(path):

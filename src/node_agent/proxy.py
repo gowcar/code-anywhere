@@ -6,7 +6,7 @@ import json
 from contextlib import suppress
 
 from src.stdio_mcp import StdioMCP
-from .policy import MAX_FRAME, grant, load_config, require, scoped_path, signed
+from .policy import MAX_FRAME, grant, load_config, require, scoped_path, signed, execution_grant
 from .errors import NodeProvisionError, NodeUnavailable
 
 
@@ -29,15 +29,16 @@ class NodeConnection:
         config = load_config(self.config_path)
         project = config["project_id"]
         value = grant(config, project)
+        access = execution_grant(config, value)
         capability = {"shell.start": "shell.run", "job.status": "node.info", "job.cancel": "node.info"}.get(method, method)
         capability = {'memory.read': 'fs.read', 'memory.write': 'fs.write'}.get(method, capability)
         require(value, capability)
         if method in {'memory.read', 'memory.write'}:
             scoped_path(value, params['root'].rstrip('/') + '/recon/wiki/MEMORY.json')
         if method in {"fs.read", "fs.write"}:
-            scoped_path(value, params["path"])
+            scoped_path(access, params["path"])
         if method in {"shell.start", "usb.inspect"}:
-            scoped_path(value, params.get("cwd", value["roots"][0]))
+            scoped_path(access, params.get("cwd", value["roots"][0]))
         if method in {'fs.write', 'shell.start', 'job.cancel', 'usb.inspect', 'memory.write'}:
             # Fail a known outage before dispatching any side effect. A later
             # disconnect still has an uncertain outcome and is never replayed.
@@ -95,7 +96,7 @@ def build_mcp(connection):
 
     @mcp.tool()
     async def node_shell(command: str, cwd: str, timeout: int = 300) -> dict:
-        """Start a sandboxed command on the user's computer. Returns a persistent job_id; use node_job for streaming output and final exit status. Never repeat a command just because it is still running."""
+        """Run on this computer using its configured execution mode; node_info reports project isolation or trusted_full. Returns job_id; poll node_job and never repeat a running command."""
         started = await connection.call("shell.start", {"command": command, "cwd": cwd, "timeout": timeout})
         await asyncio.sleep(0.2)
         return await connection.call("job.status", {"job_id": started["job_id"]})
