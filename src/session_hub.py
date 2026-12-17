@@ -23,6 +23,19 @@ NATIVE = 'opencode:'
 REQUEST = re.compile(r'[A-Za-z0-9_.:-]{1,128}\Z')
 
 
+def node_execution_context(brain):
+    if not brain or not brain.get('node_config'):
+        return ''
+    from src.node_agent.policy import load_config, execution_mode
+    doc = load_config(brain['node_config'])
+    full = execution_mode(doc) == 'trusted_full'
+    return ('远程节点执行权限（Guardian 最近确认；可用 node_info 核对）：' +
+            ('可信设备 Full。Node 文件和命令使用设备登录账号的权限，可正常使用其 SSH 配置和开发工具。'
+             if full else '项目隔离。Node 文件和命令受项目目录范围约束。') +
+            '旧迁移记录可能描述此前的权限模式，以当前 node_info 为准。'
+            '仍仅用 Node 工具访问远端，不改用服务器执行；项目 memory 仍固定在原项目。')
+
+
 class NativeAuth:
     """An engine adapter signs actual execution context; models never supply that context."""
     def __init__(self, path):
@@ -358,7 +371,15 @@ class SessionHub:
             operation=body.get('operation');context=body.get('context',{})
             if operation=='memory_context':
                 source=await self.source_native(context,require_call=False)
-                return web.json_response({'summary':await MemoryAccess(source['brain']).call('summary',query=body.get('arguments',{}).get('query','')[:1000],max_bytes=1400)})
+                execution = node_execution_context(source['brain'])
+                try:
+                    reading = MemoryAccess(source['brain']).call('summary',query=body.get('arguments',{}).get('query','')[:1000],max_bytes=1400)
+                    summary = await asyncio.wait_for(reading, 2) if execution else await reading
+                except Exception:
+                    if not execution:
+                        raise
+                    summary = '项目记忆暂未读取；不要声称已读，按需用 Node 工具重试。'
+                return web.json_response({'summary':'\n'.join(filter(None, [execution, summary]))})
             expected={'list':'ca_sessions_list','feedback':'ca_sessions_feedback','send':'ca_sessions_send',
                       'urgent':'ca_sessions_urgent','reply':'ca_sessions_reply'}
             if operation not in expected or context.get('tool')!=expected[operation]:

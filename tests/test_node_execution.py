@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -151,6 +152,13 @@ class ExecutionAdministrationTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 'stale_execution')
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_saving_the_current_mode_does_not_revoke_existing_full_jobs(self):
+        with patch.object(bootstrap, 'health', side_effect=self.health):
+            bootstrap.handle(self.request)
+            result=bootstrap.handle({**self.request,'operation_id':'d'*32,
+                'expected_mode':'trusted_full','expected_revision':1})
+        self.assertEqual(result['execution_revision'],1)
+
     def test_old_agent_busy_rejects_upgrade_without_config_expansion(self):
         before = self.path.read_bytes()
         with patch.object(bootstrap, 'health', return_value={'node_id': 'test-node'}), \
@@ -189,6 +197,18 @@ class ExecutionProvisionerTests(unittest.IsolatedAsyncioTestCase):
                 private_json(p, {'node_id':node,'project_id':project,'ssh_command':['ssh','m4','bridge'],
                     'projects':{project:{'enabled':True,'secret':'s'*48,'roots':['/project/'+project],'capabilities':['node.info']}}})
             other=paths[-1].read_bytes()
+            context=Path(directory)/'context';context.mkdir()
+            native_config={'model':'keep/provider','mcp':{'servers':{
+                'node':{'command':['python3','-m','src.node_agent','mcp','--config',str(paths[0])],
+                        'environment':{'PYTHONPATH':'old-release','KEEP':'yes'}},
+                'other':{'command':['other'],'environment':{'PYTHONPATH':'untouched'}}}}}
+            private_json(context/'opencode.json',native_config)
+            state=Path(directory)/'threads.sqlite3'
+            with sqlite3.connect(state) as db:
+                db.execute('CREATE TABLE logical_threads(directory TEXT)')
+                db.execute('INSERT INTO logical_threads VALUES(?)',(str(context),))
+            thread_config=Path(directory)/'threads.json';private_json(thread_config,{'state':str(state)})
+            private_json(Path(directory)/'projects.json',{'threads_config':str(thread_config)})
             runner=AsyncMock(return_value={'node_id':'m4','execution_mode':'trusted_full','execution_revision':1,
                 'ready':{'execution_mode':'trusted_full'}})
             provisioner=Provisioner(registry,runner=runner)
@@ -198,6 +218,11 @@ class ExecutionProvisionerTests(unittest.IsolatedAsyncioTestCase):
             node=await provisioner.set_execution(data,'b'*32)
             self.assertEqual(node['execution_mode'],'trusted_full')
             self.assertEqual(paths[-1].read_bytes(),other)
+            refreshed=json.loads((context/'opencode.json').read_text())
+            self.assertNotEqual(refreshed['mcp']['servers']['node']['environment']['PYTHONPATH'],'old-release')
+            self.assertEqual(refreshed['model'],native_config['model'])
+            self.assertEqual(refreshed['mcp']['servers']['node']['environment']['KEEP'],'yes')
+            self.assertEqual(refreshed['mcp']['servers']['other'],native_config['mcp']['servers']['other'])
             for p in paths[:2]:
                 doc=json.loads(p.read_text());self.assertEqual(doc['execution_mode'],'trusted_full')
                 self.assertEqual(doc['projects'][doc['project_id']]['roots'],['/project/'+doc['project_id']])

@@ -316,6 +316,8 @@ class ProjectWizard:
             node = self.nodes.registry.get(job['data']['node_id']) if job['data'].get('node_id') else None
             where = node['name'] + ' · ' + str(Path(node['workspace_root']) / job['data']['name']) if node else str(Path(root) / job['data']['name'])
             permissions = ('\n将仅授权该项目目录的文件读写' + ('和受限命令。' if node['shell_sandbox'] else '；此节点未启用受限命令。')) if node else ''
+            if node and node.get('execution_mode') == 'trusted_full':
+                permissions = '\n执行权限：可信设备 Full，文件和命令使用该设备登录账号的权限；项目记忆仍保存在此工程。'
             await self.show(message, job, f"新建项目 · 3/3 确认\n项目：{job['data']['name']}\n位置：{where}{permissions}\n\n"
                 '将创建新目录、初始化项目记忆、准备会话，并建立项目 TG Topic。'
                 '\n项目会出现在原生 Projects 列表；首条用户消息会生成会话主题名。已有同名目录不覆盖。',
@@ -478,6 +480,9 @@ This server directory contains connection instructions only.
 - Never claim to have read or changed unavailable files. An interrupted write may have an unknown outcome;
   report it as unconfirmed and never automatically repeat the write or command.
 - Project grants remain independent of sessions and client auto-approval preferences.
+- Node execution permissions are managed in Guardian. Check node_info for the current execution_mode;
+  trusted_full uses the computer account permissions, while project enforces the granted directories.
+- Old migration notes may describe an earlier execution mode; use the current reported mode.
 ''')
         attached = attach(temporary, remote['node_config'])
         path = temporary / 'opencode.json'

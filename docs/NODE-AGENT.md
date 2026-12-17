@@ -1,8 +1,46 @@
 # Project-scoped Node Agent
 
+## Execution permissions in Telegram
+
+Guardian `/nodes` → select a device → **执行权限** offers **项目隔离** and
+**可信设备 Full**. Selection opens a separate confirmation showing the device,
+scope and effects. The default remains project isolation; no existing node is
+silently changed. The setting covers this device's existing and future projects.
+
+Project isolation restricts file operations and macOS commands to their project
+directories. Trusted Full runs commands without the project filesystem sandbox
+and permits file tools to use the device login account's filesystem permissions.
+Commands retain the Agent's account environment, including an inherited SSH
+agent socket, and use that account's SSH configuration and identities. It does
+not grant administrator privileges. Disabled projects and individual capabilities
+remain disabled; memory tools keep their original project identity and directory.
+
+These execution permissions are separate from OpenCode **自动接受权限**, which
+controls whether tool requests need confirmation. Node details show both concepts.
+The model cannot select its own execution mode through tool arguments.
+
+Changes are identity-verified and versioned. Repeating an interrupted operation
+uses the same saved operation ID; an obsolete confirmation cannot overwrite a
+newer mode. Current Agents apply changes without restarting. An old Agent is
+updated only after this confirmation and refuses an upgrade while a job is active.
+The upgrade preserves project directories and grants, without requiring a default
+workspace for an existing project-connected device.
+
+Switching back to isolation stops running Full jobs and their subprocess groups;
+completed filesystem or remote changes are not undone. Managed native contexts
+reload this node's MCP configuration, retaining the native session, provider,
+model, unrelated MCP servers and permission rules. Each native model turn gets
+the recently confirmed execution mode, so old migration instructions are not
+mistaken for the current permission state.
+
+The scoped behavior described below applies to **项目隔离**. Trusted Full is an
+explicit trust choice for the device account, not an additional host isolation
+boundary. It is not enabled by changing client auto-approval preferences.
+
 The node performs project file operations on a user's computer without running
 an LLM there. Scoped commands additionally require the macOS sandbox; Linux
-registrations currently provide file operations and do not run unrestricted commands. The OpenCode session and model provider stay on myserver. Its MCP
+project isolation provides file operations, while explicitly enabled Trusted Full
+can run commands with an existing shell capability. The OpenCode session and model provider stay on myserver. Its MCP
 connection uses the existing SSH reverse tunnel; it needs no new public port.
 
 ## Guardian registration and project creation

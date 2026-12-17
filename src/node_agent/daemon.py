@@ -230,6 +230,13 @@ class NodeDaemon:
         watcher = asyncio.create_task(monitor())
         drains = []
         try:
+            current_config = load_config(self.config_path)
+            current = execution_grant(current_config, grant(current_config, project))
+            require(current, capability)
+            if value['execution_mode'] == 'trusted_full' and (
+                    current['execution_mode'] != 'trusted_full' or
+                    current['execution_revision'] != value['execution_revision']):
+                raise PermissionError('Full permission changed before command start')
             full = value['execution_mode'] == 'trusted_full'
             environment = {**({k: v for k, v in os.environ.items() if k != 'PYTHONPATH'} if full else {}),
                            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" +

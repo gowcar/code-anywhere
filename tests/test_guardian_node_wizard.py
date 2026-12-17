@@ -265,6 +265,76 @@ class NodeWizardTests(unittest.IsolatedAsyncioTestCase):
                 self.nodes.register.assert_not_awaited()
 
 
+    async def test_execution_mode_is_a_device_action_and_requires_a_separate_confirmation(self):
+        node = self.device()
+        self.nodes.set_execution = AsyncMock(side_effect=lambda data, operation:
+            self.registry.save_execution(data['id'], data['execution_mode'], 1))
+        await self.command(self.wizard.callback, self.update(callback='nd:execution:' + node_key(node)))
+        job = self.state.active(7, 80, 7)
+        self.assertEqual(job['state'], 'node_execution')
+        self.assertIn('已有及后续新建', self.message.reply_text.await_args.args[0])
+        self.nodes.set_execution.assert_not_awaited()
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:mode_full"))
+        self.assertEqual(self.state.get(job['id'])['state'], 'node_execution_confirm')
+        text = self.message.reply_text.await_args.args[0]
+        self.assertIn('SSH 凭据', text)
+        self.assertIn('不会额外取得管理员权限', text)
+        self.nodes.set_execution.assert_not_awaited()
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:execution_save",user=9))
+        self.nodes.set_execution.assert_not_awaited()
+        await self.command(self.wizard.callback, self.update(callback=f"nd:{job['id']}:execution_save"))
+        await self.wizard.tasks[job['id']]
+        self.nodes.set_execution.assert_awaited_once()
+        self.assertEqual(self.registry.get(node['id'])['execution_mode'],'trusted_full')
+        self.assertIn('执行权限：可信设备 Full',self.bot.send_message.await_args.kwargs['text'])
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:execution_save"))
+        self.nodes.set_execution.assert_awaited_once()
+
+    async def test_execution_back_cancel_and_stale_mode_button_cannot_apply_a_change(self):
+        node=self.device();self.nodes.set_execution=AsyncMock()
+        await self.wizard.begin(self.update(),node,mode='execution')
+        job=self.state.active(7,80,7)
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:mode_full"))
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:execution_back"))
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:execution_save"))
+        self.nodes.set_execution.assert_not_awaited()
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:cancel"))
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:mode_full"))
+        self.nodes.set_execution.assert_not_awaited()
+        self.assertEqual(self.state.get(job['id'])['state'],'cancelled')
+
+    async def test_restrict_confirmation_explains_ongoing_command_effect_and_survives_reopen(self):
+        node=self.device();node=self.registry.save_execution(node['id'],'trusted_full',3)
+        await self.wizard.begin(self.update(),node,mode='execution')
+        job=self.state.active(7,80,7)
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:mode_project"))
+        reopened=NodeWizard(WizardState(self.root/'wizard.sqlite3'),self.nodes,allowed_users={7},guardian_topic=80)
+        await reopened.present(self.message,reopened.state.get(job['id']))
+        self.assertIn('正在运行的 Full 命令将停止',self.message.reply_text.await_args.args[0])
+        self.assertEqual(reopened.state.get(job['id'])['data']['expected_revision'],3)
+
+    async def test_uncertain_execution_change_keeps_the_same_operation_for_retry(self):
+        node=self.device();self.nodes.set_execution=AsyncMock(side_effect=NodeUnavailable(node['id'],uncertain=True))
+        await self.wizard.begin(self.update(),node,mode='execution')
+        job=self.state.active(7,80,7)
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:mode_full"))
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:execution_save"))
+        await self.wizard.tasks[job['id']]
+        self.assertEqual(self.state.get(job['id'])['state'],'node_failed')
+        self.assertIn('结果待确认',self.message.reply_text.await_args.args[0])
+        await self.command(self.wizard.callback,self.update(callback=f"nd:{job['id']}:retry"))
+        await self.wizard.tasks[job['id']]
+        self.assertEqual([c.args[1] for c in self.nodes.set_execution.await_args_list],[job['id'],job['id']])
+
+    async def test_reopening_permissions_reads_live_mode_after_a_lost_acknowledgement(self):
+        node=self.device()
+        self.nodes.health.return_value={'ready':{'execution_mode':'trusted_full','execution_revision':4}}
+        await self.command(self.wizard.callback,self.update(callback='nd:execution:'+node_key(node)))
+        job=self.state.active(7,80,7)
+        self.assertEqual(job['data']['expected_mode'],'trusted_full')
+        self.assertEqual(job['data']['expected_revision'],4)
+
+
 class RemoteProjectWizardTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()

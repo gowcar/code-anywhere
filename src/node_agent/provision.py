@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import secrets
 import shlex
+import sqlite3
 import tempfile
 
 from . import bootstrap
@@ -273,4 +274,33 @@ class Provisioner:
                 doc.update(execution_mode=reply['execution_mode'], execution_revision=reply['execution_revision'],
                            local_release=str(release))
                 private_json(item['proxy_config'], doc)
+                self.refresh_contexts(item['proxy_config'], release)
         return self.registry.save_execution(node['id'], reply['execution_mode'], reply['execution_revision'])
+
+    def refresh_contexts(self, proxy_config, release):
+        """Reload only this node's MCP in managed server contexts, keeping sessions."""
+        setup = self.registry.path.parent / 'projects.json'
+        if not setup.exists():
+            return
+        thread_config = json.loads(setup.read_text()).get('threads_config')
+        if not thread_config:
+            return
+        state = Path(json.loads(Path(thread_config).read_text())['state'])
+        with sqlite3.connect(state.resolve().as_uri() + '?mode=ro', uri=True) as db:
+            directories = [row[0] for row in db.execute('SELECT DISTINCT directory FROM logical_threads')]
+        for directory in directories:
+            path = Path(directory) / 'opencode.json'
+            if not path.is_file() or path.is_symlink():
+                continue
+            config = json.loads(path.read_text())
+            changed = False
+            for server in config.get('mcp', {}).get('servers', {}).values():
+                command = server.get('command', [])
+                if '--config' not in command or command[command.index('--config')+1:] != [str(proxy_config)]:
+                    continue
+                environment = server.setdefault('environment', {})
+                if environment.get('PYTHONPATH') != str(release):
+                    environment['PYTHONPATH'] = str(release)
+                    changed = True
+            if changed:
+                private_json(path, config)

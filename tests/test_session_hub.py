@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 from src.opencode.client import OpenCodeError
 from src.opencode.thread_client import ThreadClient
 from src.opencode.thread_store import ThreadStore
-from src.session_hub import NATIVE, NativeAuth, SessionHub
+from src.session_hub import NATIVE, NativeAuth, SessionHub, node_execution_context
 from src import agent_sessions
 from tests.test_opencode_thread_runtime import Native, FakeBrain
 
@@ -45,6 +45,23 @@ class SessionHubTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.client.runtime.close();self.hub.close();self.store.close();self.tmp.cleanup()
+
+    async def test_current_node_execution_mode_replaces_stale_migration_assumptions_even_if_memory_fails(self):
+        path=self.root/'node.json'
+        def save(mode):
+            path.write_text(json.dumps({'execution_mode':mode}));path.chmod(0o600)
+        brain={'node_config':str(path),'path':'/remote/recon/PROGRESS.md'}
+        self.assertEqual(node_execution_context({'path':'/local/recon/PROGRESS.md'}),'')
+        save('project');self.assertIn('项目隔离',node_execution_context(brain))
+        save('trusted_full');self.assertIn('可信设备 Full',node_execution_context(brain))
+        raw=json.dumps({'operation':'memory_context','context':{'session_id':'ses_old'},'arguments':{}}).encode()
+        request=SimpleNamespace(read=AsyncMock(return_value=raw),headers={})
+        with patch.object(self.hub.auth,'verify'),patch.object(self.hub,'source_native',AsyncMock(return_value={'brain':brain})), \
+             patch('src.session_hub.MemoryAccess.call',AsyncMock(side_effect=OSError('offline'))):
+            result=await self.hub.native_request(request)
+        self.assertEqual(result.status,200)
+        text=json.loads(result.text)['summary']
+        self.assertIn('可信设备 Full',text);self.assertIn('项目记忆暂未读取',text)
 
     async def test_native_queue_follows_thread_rotation_and_requires_real_user_receipt(self):
         result=await self.hub.send(self.source,self.target,'请只读检查接口并回报。','request-1')

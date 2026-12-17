@@ -17,8 +17,12 @@ from src.node_agent.registry import IDENTIFIER, SSH_HOST
 from .panels import QUICK_ACTIONS, begin_navigation, bind_navigation, navigation_current, present_panel
 
 log = logging.getLogger(__name__)
-RUNNING = {'node_scanning', 'node_checking', 'node_registering', 'node_configuring', 'node_reconnecting'}
+RUNNING = {'node_scanning', 'node_checking', 'node_registering', 'node_configuring', 'node_reconnecting', 'node_execution_saving'}
 TEXT_STATES = {'node_name', 'node_rename', 'node_host', 'node_root', 'node_address', 'node_port'}
+
+
+def mode_label(mode):
+    return '可信设备 Full' if mode == 'trusted_full' else '项目隔离'
 
 
 def valid_label(text):
@@ -121,6 +125,11 @@ class NodeWizard:
         value = self.status.get(node['id'], {})
         return value.get('label', '⏳ 检查中')
 
+    def execution_snapshot(self, node):
+        ready = self.status.get(node['id'], {}).get('info', {}).get('ready', {})
+        return {**node, 'execution_mode': ready.get('execution_mode', node.get('execution_mode', 'project')),
+                'execution_revision': ready.get('execution_revision', node.get('execution_revision', 0))}
+
     async def start(self, update, context):
         if not self.permitted(update):
             return
@@ -182,6 +191,9 @@ class NodeWizard:
         else:
             lines.append('连接：' + (node.get('ssh_host') or '使用现有项目连接'))
         lines.append('新项目默认工作区：' + (node.get('workspace_root') or '尚未设置'))
+        mode = info.get('ready', {}).get('execution_mode', node.get('execution_mode', 'project'))
+        lines.append('执行权限：' + mode_label(mode))
+        lines.append('工具审批：由 OpenCode 的“自动接受权限”单独控制。')
         if not node.get('registered'):
             lines.append('已有项目可以继续使用；首次在此创建新项目时，请先设置默认工作区并验证管理服务。')
         projects = node.get('projects', [])
@@ -194,7 +206,7 @@ class NodeWizard:
         key = node_key(node)
         buttons = [('在此节点新建项目', 'project:' + key), ('检查连接', 'check:' + key),
                    ('修改名称', 'rename:' + key), ('默认工作区', 'workspace:' + key),
-                   ('修改连接', 'connection:' + key), ('移除节点', 'remove:' + key),
+                   ('修改连接', 'connection:' + key), ('执行权限', 'execution:' + key), ('移除节点', 'remove:' + key),
                    ('返回节点列表', 'list:all')]
         buttons.append(('管理首页','mg:home'))
         if node.get('registered'):
@@ -215,13 +227,17 @@ class NodeWizard:
         data = {'kind': 'node'}
         if node:
             data.update({k: node[k] for k in ('id', 'name', 'ssh_host', 'workspace_root', 'ssh_connection',
-                        'identity', 'home', 'registered') if k in node})
+                        'identity', 'home', 'registered', 'execution_mode') if k in node})
             data['existing'] = True
+            if mode == 'execution':
+                data.update(expected_mode=node.get('execution_mode', 'project'),
+                            expected_revision=node.get('execution_revision', 0))
             if mode == 'connection':
                 data['edit_connection'] = True
             if mode == 'upgrade':
                 data['upgrade_agent'] = True
-        state = {'rename': 'node_rename', 'workspace': 'node_root', 'upgrade': 'node_root', 'remove': 'node_delete'}.get(mode)
+        state = {'rename': 'node_rename', 'workspace': 'node_root', 'upgrade': 'node_root',
+                 'remove': 'node_delete', 'execution': 'node_execution'}.get(mode)
         state = state or ('node_method' if node else 'node_name')
         if state == 'node_root' and not data.get('ssh_host') and not data.get('ssh_connection'):
             state = 'node_method'
@@ -239,7 +255,29 @@ class NodeWizard:
             return
         buttons = [('取消', 'cancel')]
         text = '节点操作步骤已保存，请继续。'
-        if state == 'node_name':
+        if state == 'node_execution':
+            current = data['expected_mode']
+            text = (f"{data['name']} · 执行权限\n当前：{mode_label(current)}\n\n"
+                    '项目隔离：文件和命令限制在各自授权的工程目录内。\n'
+                    '可信设备 Full：文件和命令使用该设备登录账号的权限，可使用其 SSH 配置、密钥及开发工具。\n\n'
+                    '作用于这台设备已有及后续新建的项目；项目单独禁用的能力仍保持禁用。'
+                    '\n这与 OpenCode 的工具自动确认是两项设置。选择后还会显示确认页。')
+            buttons = [(('✓ ' if current == 'trusted_full' else '') + '可信设备 Full', 'mode_full'),
+                       (('✓ ' if current == 'project' else '') + '项目隔离', 'mode_project'), *buttons]
+        elif state == 'node_execution_confirm':
+            full = data['execution_mode'] == 'trusted_full'
+            text = (f"确认修改执行权限\n设备：{data['name']}\n"
+                    f"{mode_label(data['expected_mode'])} → {mode_label(data['execution_mode'])}\n\n" +
+                    ('命令和文件工具可访问此登录账号原本可访问的文件，并使用 SSH 凭据与连接；不会额外取得管理员权限。'
+                     if full else '恢复各项目目录边界；正在运行的 Full 命令将停止，已经完成的改动不会撤销。') +
+                    '\n\n作用于此设备的已有项目及后续新项目。旧 Agent 若不支持，将更新并重启 Agent；有任务时拒绝升级。'
+                    '\n模型会话、项目文件和目录不重建，不自动部署任何业务。')
+            buttons = [('启用可信设备 Full' if full else '切回项目隔离', 'execution_save'),
+                       ('返回选择', 'execution_back'), *buttons]
+        elif state == 'node_execution_saving':
+            text = '正在验证设备身份并保存执行权限；完成后会回读实际状态。旧 Agent 如需更新，仅在没有运行任务时执行。'
+            buttons = []
+        elif state == 'node_name':
             text = '注册新节点 · 1/5 命名\n请输入设备名称，例如 m4、家中电脑；名称以后可以修改。'
         elif state == 'node_rename':
             text = f"修改设备名称\n当前：{data['name']}\n请输入新名称，设备身份、连接和项目授权保持原样。"
@@ -308,7 +346,8 @@ class NodeWizard:
                     f"主机：{data['hostname']} · {data['system']}\n工作区：{data['workspace_root']}\n"
                     + ('连接：' + data['ssh_host']) + '\n\n' +
                     ('将保存同一设备的连接和新项目默认工作区，不重启 Agent。' if configured else install) +
-                    '\n项目权限：' + ('项目内文件读写和 macOS 受限命令。' if data['shell_sandbox'] else
+                    '\n项目权限：' + ('可信设备 Full，沿用此登录账号的文件和命令权限。' if data.get('execution_mode') == 'trusted_full' else
+                    '项目内文件读写和 macOS 受限命令。' if data['shell_sandbox'] else
                     '项目内文件读写；此系统不提供受限命令。') +
                     '\n离线仍可聊天；远程读写明确报离线，不改用服务器文件。')
             label = '保存设置' if configured else '启用并验证' if data.get('existing') else '安装并完成接入'
@@ -333,6 +372,8 @@ class NodeWizard:
                 buttons.insert(1, ('修改工作区', 'root_edit'))
             if data.get('public_key'):
                 buttons.insert(1, ('查看设备准备步骤', 'prepare'))
+            if data.get('failed_state') == 'node_execution_saving':
+                buttons = [('查询并重试同一操作', 'retry'), ('返回权限选择', 'execution_back'), ('取消', 'cancel')]
         elif state in {'done', 'cancelled'}:
             text = '此操作已结束。用 /nodes 查看当前节点。'
             buttons = []
@@ -438,13 +479,15 @@ class NodeWizard:
                         ['identity', 'home', 'hostname', 'system', 'workspace_root', 'shell_sandbox']})
                 else:
                     fn = getattr(self.provisioner, {'node_configuring': 'configure', 'node_reconnecting': 'reconnect',
-                                                   'node_registering': 'register'}[original])
+                                                   'node_registering': 'register', 'node_execution_saving': 'set_execution'}[original])
                     node = await fn(job['data'], job['id'])
                     job = self.state.save(job, 'done', node_id=node['id'])
                     await self.probe(node)
                     try:
                         await bot.send_message(chat_id=job['chat_id'], message_thread_id=job['topic_id'],
-                            text=f"节点 {node['name']} 已{'接入' if original == 'node_registering' else '更新'}。\n当前：{self.status_label(node)}\n工作区：{node.get('workspace_root') or '尚未设置，已有项目保留'}",
+                            text=f"节点 {node['name']} 已{'接入' if original == 'node_registering' else '更新'}。\n当前：{self.status_label(node)}\n"
+                                 + (f"执行权限：{mode_label(node.get('execution_mode', 'project'))}" if original == 'node_execution_saving' else
+                                    f"工作区：{node.get('workspace_root') or '尚未设置，已有项目保留'}"),
                             parse_mode=None, reply_markup=self.menu(('进入节点详情', 'detail:' + node_key(node))))
                     except TelegramError:
                         log.info('Node complete; notification deferred to /nodes')
@@ -473,7 +516,7 @@ class NodeWizard:
         raise ApplicationHandlerStop
 
     async def cancel_job(self, message, job):
-        if job['state'] in {'node_registering', 'node_configuring', 'node_reconnecting'}:
+        if job['state'] in {'node_registering', 'node_configuring', 'node_reconnecting', 'node_execution_saving'}:
             await self.reply(message, '节点修改已开始，已完成的安装/配置会保留；用 /nodes 查看或继续。')
         else:
             self.state.save(job, 'cancelled')
@@ -507,7 +550,7 @@ class NodeWizard:
                     await self.detail(message, node, refresh=True)
                 except ValueError as exc:
                     await self.reply(message, str(exc))
-        elif key in {'detail', 'check', 'edit', 'rename', 'workspace', 'connection', 'upgrade', 'remove', 'project'}:
+        elif key in {'detail', 'check', 'edit', 'rename', 'workspace', 'connection', 'upgrade', 'remove', 'project', 'execution'}:
             node = self.find(action)
             if not node:
                 await self.reply(message, '节点已移除或列表过期，请用 /nodes 刷新。')
@@ -519,6 +562,9 @@ class NodeWizard:
                     await self.begin(update, node, mode='workspace')
                 elif self.projects:
                     await self.projects.start_on_node(update, context, node)
+            elif key == 'execution':
+                await self.probe(node)
+                await self.begin(update, self.execution_snapshot(node), mode=key)
             else:
                 await self.begin(update, node, mode=key)
         elif key == 'resume':
@@ -551,6 +597,20 @@ class NodeWizard:
                     self.provisioner.registry.remove(data['id'])
                     self.state.save(job, 'done')
                     await self.list_nodes(message, user)
+                elif action in {'mode_full', 'mode_project'} and state == 'node_execution':
+                    await self.present(message, self.state.save(job, 'node_execution_confirm',
+                        execution_mode='trusted_full' if action == 'mode_full' else 'project'))
+                elif action == 'execution_back' and state in {'node_execution_confirm', 'node_failed'}:
+                    node = self.provisioner.registry.get(data['id'])
+                    if node:
+                        await self.probe(node)
+                        node = self.execution_snapshot(node)
+                        await self.present(message, self.state.save(job, 'node_execution',
+                            expected_mode=node.get('execution_mode', 'project'), expected_revision=node.get('execution_revision', 0)))
+                elif action == 'execution_save' and state == 'node_execution_confirm':
+                    job = self.state.save(job, 'node_execution_saving')
+                    self.launch(context.bot, job, message)
+                    await self.present(message, job)
                 elif action in {'method', 'existing', 'setup', 'root_edit', 'address', 'prepare'}:
                     target = {'method': 'node_method', 'existing': 'node_host', 'setup': 'node_os',
                               'root_edit': 'node_root', 'address': 'node_address', 'prepare': 'node_prepare'}[action]

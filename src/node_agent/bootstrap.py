@@ -258,7 +258,8 @@ def execution(request):
         if 'execution-mode-v1' not in ready.get('features', []):
             raise Failure('service')
     if not repeated:
-        doc.update(execution_mode=mode, execution_revision=revision + 1,
+        changed = doc.get('execution_mode', 'project') != mode
+        doc.update(execution_mode=mode, execution_revision=revision + int(changed),
                    execution_operation=request['operation_id'])
         write_json(config_path(), doc)
     ready = health()
