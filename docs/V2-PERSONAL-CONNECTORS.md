@@ -1,6 +1,24 @@
 # Code Anywhere v2：个人 Connector 管理方案
 
-状态：2026-12-16 方案，尚未连接任何新账号；归属个人管理入口的“我的连接”。
+状态：2026-12-17，个人服务优先统一由 Buddy 管理授权，Code Anywhere 消费其 MCP。
+原生 `work-codeanywhere` 验收项目已用专用 Account Token 接通，真实 Gmail/Drive 只读查询通过；
+通用 TG「我的连接」、多账号选择和项目启停向导仍为方案。交付与配置模板见
+`handoffs/guardian-buddy-connectors-20261217/DELIVERY.md`。
+
+## 当前已验证的 Buddy 接入
+
+复用 Buddy 已有的 Google Workspace 授权，不再创建一套 Google OAuth；用户经受保护文件提供
+Account Token，原生项目配置仅引用账号私有凭据文件。标准 HTTP MCP 连接已真实热加载，
+Google 身份确认为 `kong@shopee.com`，原生模型完成 Gmail 和 Drive 各 1 条列表查询。
+没有读取邮件或文档正文，没有业务写入，没有重启服务。
+
+当前仅原生 `work-codeanywhere` 验收项目启用；产品源码项目回读无 Buddy。
+其他原生项目和独立 CLI 需分别装配，不能据此宣称所有项目或设备都已可用。
+实际发现的 14 个工具均标记只读，包含 SeaTalk，但本轮未验证 SeaTalk 查询；
+SPACE/Confluence 尚不对外 Account Token 开放。Token 到期、撤销和轮换也未在本轮测试。
+
+后续 TG 入口负责展示账号、状态、能力和启用项目，并跳转 Buddy 管理授权与 Token；
+下文菜单及向导描述仍是目标行为。
 
 ## 用户能完成的事情
 
@@ -45,14 +63,14 @@ OAuth：点击授权链接去服务商页面，回调校验成功后原 TG 流�
 
 | 模块 | 职责 |
 | --- | --- |
-| Connection Registry | 用户、服务、账号别名、状态、能力和引用，不保存明文秘密 |
-| Credential Store | 每用户隔离的凭据和刷新状态，受保护持久化；日志/备份与显示脱敏 |
-| Auth Adapters | OAuth/设备授权/API token/已有CLI登录的正规接入；state/PKCE/回调和刷新 |
+| Buddy 账号与 Connector | 管理外部账号授权、连接状态、服务凭据和刷新；提供 Account Token 的授权、轮换、撤销与审计 |
+| Code Anywhere 连接引用 | 展示 Buddy 账号别名、状态、能力及项目引用，不复制底层 OAuth 凭据 |
+| Credential Store | 受保护地保存供执行环境消费的 Buddy 专用 Token；配置仅引用文件，日志和显示脱敏 |
 | Tool Adapters | 原生远程MCP、本地MCP或专用API的发现/调用/错误映射 |
 | Project Bindings | 哪个连接用于哪个项目，账号默认选择与能力范围 |
 | Guardian UI | 向导、详情、状态与恢复；自身启动不依赖某个连接可用 |
 
-初期模块放在现有工程/Worker，不拆大量微服务。
+Code Anywhere 初期模块放在现有工程/Worker；优先复用 Buddy 已有服务，不另建其已有的 OAuth 和账号中心。
 凭据归用户运行环境，代码和 AGENTS 中只引用 connection ID；模型看不到通用 token。
 Node 项目也使用个人连接的受控工具，不因设备离线改用服务器文件。
 连接授权、项目启用和单次工具执行权限分别生效；遵从用户已有 Full 偏好，
@@ -64,13 +82,14 @@ Node 项目也使用个人连接的受控工具，不因设备离线改用服务
 已有本地 Skills/Connector 插件只是可用集成来源，不能当作每个项目已经登录、安装和验证。
 原生模型 Provider credential 与个人服务授权不是同一个已实现账号中心。
 
-需要补齐：个人账号注册表、TG向导、统一状态机/刷新与恢复、项目绑定、凭据生命周期、账号与真实工具验收。
+需要补齐：Buddy 连接引用、TG向导、状态和恢复、项目绑定及启停、Token 安全交接和轮换体验；
+外部账号注册、服务授权和刷新继续由 Buddy 负责。单项目账号与真实工具验收已经通过，通用管理验收尚未完成。
 接入前逐个核对服务商实际协议/权限、原生MCP兼容性及回调条件，再写适配；不承诺“任意服务填URL即可用”。
 自定义远程MCP入口可提供服务URL与名称；本地命令型MCP作为高级接入，展示明确安装前提与执行位置。
 
 ## 分期与验收
 
-1. 第一阶段做统一列表/详情和一个OAuth服务、一个token服务的完整闭环，验证同服务多账号。
+1. 第一阶段在已有 Buddy MCP 接入上做统一列表/详情、项目启停和跳转管理的闭环；多账号选择以 Buddy 实际支持为前提。
 2. 第二阶段扩充常用服务、项目共享、真实过期刷新、停用/撤销与重启恢复。
 3. 后续才考虑组织共享、集中审计与更复杂的策略，不阻塞个人用户接入。
 

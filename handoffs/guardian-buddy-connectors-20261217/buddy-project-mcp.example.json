@@ -1,0 +1,21 @@
+{
+  "mcp": {
+    "servers": {
+      "buddy": {
+        "type": "remote",
+        "url": "https://mcp.buddy.shopee.io/mcp",
+        "headers": {
+          "Authorization": "Bearer {file:~/.config/code-anywhere/secrets/buddy-token}"
+        },
+        "oauth": false,
+        "codemode": false,
+        "protocol": "legacy",
+        "timeout": {
+          "startup": 30000,
+          "catalog": 30000,
+          "execution": 60000
+        }
+      }
+    }
+  }
+}

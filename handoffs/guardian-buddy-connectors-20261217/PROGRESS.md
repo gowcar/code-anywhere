@@ -4,9 +4,9 @@
 
 ## 📍 当前位置
 
-2026-12-17 **换会话交接：当前唯一目标是把Code Anywhere个人Connector整合到Buddy**，本轮完成接口调查和方向确认，尚无接入实现；下一步先核对运行中的OpenCode配置作用域与Buddy MCP可达性，准备受保护Token录入，再接选定项目并做真实邮件/Drive只读验证。没有收到Token或用户确认已创建，不能当作授权已配置；需要用户操作时给安全入口，勿要求聊天发Token。此前已向用户解释Buddy Web→API tokens→新建Code Anywhere→Google Workspace只读，不要新会话重复回答旧问或重新安装EI Files。Guardian原位不属Git仓库，本次完整进度及Connector证据快照提交到产品handoffs/guardian-buddy-connectors-20261217/；其余手机待验与维护项见下文，未宣布完成。
+2026-12-17 🟢 **Buddy 单项目接入已真实通过**：用户提供Token文件后安全保存至账号私有secrets目录（文件600/目录700，附件原件也收紧600）；原生 **work-codeanywhere 验收项目** 已通过标准 `.opencode/opencode.json` 热加载 Buddy MCP，真实账号kong@shopee.com，模型经buddy_google_workspace完成Gmail/Drive各1条列表查询，均ok、回合succeeded，验收Session归档。四核心服务active、两health200，原生PID与17个既有pane/PID保持；未重启/部署/业务写入，issue待办空。稳定证据wiki/personal-connectors-buddy-20261217.md，私有state/buddy-connectors-20261217/；产品交付与配置模板已整理在handoffs/guardian-buddy-connectors-20261217/，本轮无产品代码发布。
 
-2026-12-17 🟡 **个人Connector改为优先统一复用Buddy**：用户确认Buddy已有连接并要求整合；只读证实已有账号API Token + 标准HTTP MCP，可对外提供Google Workspace（邮件/Drive/日历等）与SeaTalk，SPACE/Confluence尚不对外Token开放。Code Anywhere目前仅方案，未接通；下一步安全配置专用Token→选定项目接MCP→真实只读验收，不重复Google OAuth、不复制底层凭据。证据与步骤wiki/personal-connectors-buddy-20261217.md；无代码/部署/业务数据操作。
+**范围与下一步**：当前仅上述原生验收项目启用，其他原生项目、m4本机CLI和独立Codex/Claude CLI未装配；真实目录14工具全为readOnlyHint，SeaTalk未调用，SPACE/Confluence未对外开放。TG「我的连接」及通用项目启停仍是后续产品工作，不能说全局整合完成。若用户要用于具体业务项目，在该项目标准配置引用现有私有Token，再做该项目只读验证；不重做Google OAuth、不打印Token、不重复EI Files安装。发行版project_overlay默认关闭，尝试已移除，不开启全局实验flag。
 
 2026-12-17 🟢 **当前值菜单5e11aec已main/origin并仅重启Guardian上线**，31相关通过，真实TG新面板按钮已确认名称m4、工作区尚未设置、连接seatalk-m4、执行权限可信Full、连接在线；未改节点设置，Runtime/Gateway/原生及全部Agent pane/PID保持。用户其余提问已查证：首图水平导航的四个顶部标签是已打开Session，左空白为阅读布局非列表区，可切侧边/列表导航；本次/nodes与按钮无CLI注入/停止事件，同一回合未终止，Agent须继续完成原问题，不能只追最后消息。“手动隐藏”仅用户主动不显示，不是已选/最近/收藏。证据wiki/ui-navigation-and-node-values-20261217.md，私有state/node-menu-current-values-20261217/deployment-result.json；手机效果待反馈。
 
@@ -31,7 +31,7 @@
 5. 🟢 **节点管理**：2661edc已上线，/nodes全部节点+实时在线状态→详情CRUD/检查/更新Agent/连接/默认工作区/在此建项目；全新设备逐步安装接入。真实Linux/SSH全链与连接切换通过；现有Mac显示名m4、技术ID work-mac及原项目grant保持；本次已按用户授权升级Agent并启用设备Full。手机全新设备接入待用户使用反馈。
 6. 🟢 **/new交互**：f8ee0a8已上线；节点/实际目录/创建内容/返回修改/失败恢复明确，节点详情建项目绑定该节点；共享面板防慢回包覆盖。26专项及当时547全量通过，后续已纳入585全量。
 7. 🟢 **memory模块与复盘能力**：71cb793及跨Session插件已上线；权威recon/wiki/MEMORY.json，候选/启用/停用、逐字段带原因纠错、完整修订史、场景检索/导出、限量召回；固定项目MCP与Node适配。4条节点经验已入产品项目记忆，未升全局；同原生Session纠正/停用下一轮生效已真实模型验证。m4已随可信Full改造升级，node.info已确认支持project-memory-v1，既有记忆内容未改。
-8. 🟢 **个人Connector方案**：ca4d52e已推送，docs/V2-PERSONAL-CONNECTORS.md覆盖多账号/授权/状态/项目启用/重连/断开/能力缺口与验收。原先本项为方案，通用账号管理尚未实现；本次另按用户明确指令完成EI FileLink Live登录，不把示意菜单当交付。
+8. 🟢 **个人Connector方案**：ca4d52e已推送，docs/V2-PERSONAL-CONNECTORS.md覆盖多账号/授权/状态/项目启用/重连/断开/能力缺口与验收。通用TG账号管理仍未实现；Buddy已在原生work-codeanywhere单项目真实接通邮件/Drive只读，EI FileLink Live另已双端登录，不把示意菜单当交付。
 9. 🟢 **跨Session MCP与TG管理**：79caef4已上线；原生/CLI可信来源、稳定Thread目标、跨代队列、幂等投递、关联答复、Markdown快照；/manage或/start按对象导航、回执、暂停/续接向导。真实两项目/Yard模型、Codex CLI双向矩阵、附件和热加载均通过；585全量+原生插件JS通过。没有向现有业务会话投递测试。
 
 ### 本次最终只读核验
