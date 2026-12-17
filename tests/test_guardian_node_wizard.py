@@ -136,7 +136,8 @@ class NodeWizardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('家中电脑 · ⚫ 离线', text)
         await self.command(self.wizard.callback, self.update(callback='nd:detail:' + node_key(one)))
         labels = [r[0].text for r in self.message.reply_text.await_args.kwargs['reply_markup'].inline_keyboard]
-        for label in ['在此节点新建项目', '修改名称', '默认工作区', '修改连接', '移除节点', '返回节点列表']:
+        for label in ['在此节点新建项目', '名称：m4', '默认工作区：~/workspace', '连接：work-mac',
+                      '执行权限：项目隔离', '检查连接 · 🟢 在线', '移除节点', '返回节点列表']:
             self.assertIn(label, labels)
 
     async def test_rename_and_confirmed_remove_restore_preserve_device_and_grants(self):

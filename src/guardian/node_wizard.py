@@ -187,9 +187,10 @@ class NodeWizard:
             lines.append('系统：' + info['system'])
         if node.get('ssh_connection'):
             connection = node['ssh_connection']
-            lines.append(f"连接：{connection['user']}@{connection['host']}:{connection['port']}")
+            connection_label = f"{connection['user']}@{connection['host']}:{connection['port']}"
         else:
-            lines.append('连接：' + (node.get('ssh_host') or '使用现有项目连接'))
+            connection_label = node.get('ssh_host') or '使用现有项目连接'
+        lines.append('连接：' + connection_label)
         lines.append('新项目默认工作区：' + (node.get('workspace_root') or '尚未设置'))
         mode = info.get('ready', {}).get('execution_mode', node.get('execution_mode', 'project'))
         lines.append('执行权限：' + mode_label(mode))
@@ -204,9 +205,14 @@ class NodeWizard:
             lines.append(value['error'])
         lines.append('设备编号：' + node['id'])
         key = node_key(node)
-        buttons = [('在此节点新建项目', 'project:' + key), ('检查连接', 'check:' + key),
-                   ('修改名称', 'rename:' + key), ('默认工作区', 'workspace:' + key),
-                   ('修改连接', 'connection:' + key), ('执行权限', 'execution:' + key), ('移除节点', 'remove:' + key),
+        workspace_label = node.get('workspace_root') or '尚未设置'
+        if node.get('home') and workspace_label.startswith(node['home'].rstrip('/') + '/'):
+            workspace_label = '~' + workspace_label[len(node['home'].rstrip('/')):]
+        lines.append('下方设置项已显示当前值，点击可修改。')
+        buttons = [('在此节点新建项目', 'project:' + key), ('检查连接 · ' + self.status_label(node), 'check:' + key),
+                   ('名称：' + node['name'], 'rename:' + key), ('默认工作区：' + workspace_label, 'workspace:' + key),
+                   ('连接：' + connection_label, 'connection:' + key),
+                   ('执行权限：' + mode_label(mode), 'execution:' + key), ('移除节点', 'remove:' + key),
                    ('返回节点列表', 'list:all')]
         buttons.append(('管理首页','mg:home'))
         if node.get('registered'):

@@ -19,6 +19,12 @@ These execution permissions are separate from OpenCode **自动接受权限**, w
 controls whether tool requests need confirmation. Node details show both concepts.
 The model cannot select its own execution mode through tool arguments.
 
+The node detail buttons display the configured name, connection, default workspace
+and execution mode directly, with the connection check's current status. Selecting
+a setting opens its edit flow; viewing a current value does not require starting
+a wizard. Paths under the device home use `~/` on buttons, while the detail text
+retains the full directory. Unset workspaces are explicitly marked as not set.
+
 Changes are identity-verified and versioned. Repeating an interrupted operation
 uses the same saved operation ID; an obsolete confirmation cannot overwrite a
 newer mode. Current Agents apply changes without restarting. An old Agent is
