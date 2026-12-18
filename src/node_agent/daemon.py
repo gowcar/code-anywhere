@@ -52,6 +52,7 @@ class NodeDaemon:
         self.tasks = {}
         self.processes = {}
         self.server = None
+        self.connection = {'state': 'starting'}
 
     async def request(self, message):
         config = load_config(self.config_path)
@@ -61,6 +62,8 @@ class NodeDaemon:
             # Public identity only over an owner-only Unix socket. Provisioning
             # can verify a new service before any project grants exist.
             return {'node_id': config['node_id'], 'os': platform.system(),
+                    'runtime_release': os.environ.get('CODE_ANYWHERE_NODE_RELEASE'),
+                    'connection': dict(self.connection),
                     'features': ['project-memory-v1', 'execution-mode-v1'],
                     'execution_mode': execution_mode(config), 'execution_revision': config.get('execution_revision', 0),
                     'shell_sandbox': platform.system() == 'Darwin' and Path('/usr/bin/sandbox-exec').is_file()}
@@ -76,6 +79,8 @@ class NodeDaemon:
         if method == "node.info":
             require(value, method)
             return {"node_id": load_config(self.config_path)["node_id"], "os": platform.system(),
+                    'runtime_release': os.environ.get('CODE_ANYWHERE_NODE_RELEASE'),
+                    'connection': dict(self.connection),
                     "project_id": project, "roots": value["roots"], "capabilities": value["capabilities"],
                     "features": ["project-memory-v1", "execution-mode-v1"],
                     "execution_mode": access['execution_mode'], "execution_revision": access['execution_revision'],
@@ -313,10 +318,18 @@ class NodeDaemon:
             path.unlink()
         self.server = await asyncio.start_unix_server(self.client, path=str(path), limit=MAX_FRAME)
         path.chmod(0o600)
+        outbound = None
+        if load_config(self.config_path).get('outbound_urls'):
+            from .link import run
+            outbound = asyncio.create_task(run(self.config_path, str(path), status=self.connection,
+                                              state_path=self.state / 'connection.json'))
         try:
             async with self.server:
                 await self.server.serve_forever()
         finally:
+            if outbound:
+                outbound.cancel()
+                await asyncio.gather(outbound, return_exceptions=True)
             for task in list(self.tasks.values()):
                 task.cancel()
             await asyncio.gather(*list(self.tasks.values()), return_exceptions=True)

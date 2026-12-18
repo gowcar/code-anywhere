@@ -96,6 +96,77 @@ class NodeRelayTests(unittest.IsolatedAsyncioTestCase):
             read = await self.connection.call('fs.read', {'path': path})
             self.assertEqual(read['content'], 'real outbound node')
 
+    async def test_single_daemon_owns_executor_and_outbound_connection(self):
+        self.daemon.cancel()
+        await asyncio.gather(self.daemon, return_exceptions=True)
+        self.doc['outbound_urls'] = [self.url + '/agent/nodes/poll']
+        private_json(self.config, self.doc)
+        self.node = NodeDaemon(self.config, self.root / 'executor')
+        with patch('asyncio.create_subprocess_exec', side_effect=AssertionError('No second service')):
+            self.daemon = asyncio.create_task(self.node.serve(self.sock))
+            for _ in range(100):
+                if 'test-mac' in self.relay.seen:
+                    break
+                await asyncio.sleep(.01)
+            ready = await self.connection.call('node.info')
+            self.assertEqual(ready['node_id'], 'test-mac')
+            await self.connection.call('fs.write', {'path': str(self.project / 'single'), 'content': 'one agent'})
+            self.assertEqual((await self.connection.call('fs.read', {'path': str(self.project / 'single')}))['content'], 'one agent')
+        self.assertEqual(json.loads((self.root / 'executor/connection.json').read_text())['state'], 'connected')
+
+    async def test_endpoint_fallback_and_return_to_internal_use_real_http(self):
+        available = False
+        async def internal(request):
+            if not available:
+                return web.json_response({'error': 'temporarily unavailable'}, status=503)
+            return await self.relay.poll(request)
+        app = web.Application()
+        app.router.add_post('/poll', internal)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, '127.0.0.1', 0)
+        await site.start()
+        primary = 'http://127.0.0.1:' + str(site._server.sockets[0].getsockname()[1]) + '/poll'
+        self.doc['outbound_urls'] = [primary, self.url + '/agent/nodes/poll']
+        private_json(self.config, self.doc)
+        state = {}
+        self.agent = asyncio.create_task(link.run(self.config, self.sock, status=state,
+                                                   retry_base=.01, prefer_seconds=.15))
+        try:
+            for _ in range(100):
+                if state.get('state') == 'connected':
+                    break
+                await asyncio.sleep(.01)
+            self.assertEqual(state['endpoint'], self.url + '/agent/nodes/poll')
+            self.assertEqual((await self.connection.call('node.info'))['node_id'], 'test-mac')
+            available = True
+            for _ in range(100):
+                if state.get('state') == 'connected' and state.get('endpoint') == primary:
+                    break
+                await asyncio.sleep(.01)
+            self.assertEqual(state['endpoint'], primary)
+            self.assertEqual((await self.connection.call('node.info'))['node_id'], 'test-mac')
+        finally:
+            self.agent.cancel()
+            await asyncio.gather(self.agent, return_exceptions=True)
+            self.agent = None
+            await runner.cleanup()
+
+    async def test_failure_status_contains_reason_without_request_or_secret(self):
+        status = {}
+        state = self.root / 'connection.json'
+        self.agent = asyncio.create_task(link.run(self.config, self.sock, self.url + '/missing',
+            status=status, state_path=state, retry_base=.01))
+        for _ in range(100):
+            if state.exists():
+                break
+            await asyncio.sleep(.01)
+        saved = json.loads(state.read_text())
+        self.assertEqual(saved['state'], 'reconnecting')
+        self.assertEqual(saved['reason'], 'http_404')
+        self.assertNotIn(self.value['secret'], state.read_text())
+        self.assertEqual(state.stat().st_mode & 0o077, 0)
+
     async def test_forged_expired_and_replayed_poll_cannot_claim_device(self):
         valid = link.envelope(self.doc, 'test-project')
         for body in [{**valid, 'node_id': 'other-mac'}, {**valid, 'time': 1}, {**valid, 'reply': {'id': 'forged', 'result': 1}}]:

@@ -1,4 +1,4 @@
-"""Run the laptop daemon, its SSH byte bridge, or a project-specific MCP proxy."""
+"""Run the independent Node Agent or a scoped transport/client adapter."""
 import argparse
 import asyncio
 import signal
