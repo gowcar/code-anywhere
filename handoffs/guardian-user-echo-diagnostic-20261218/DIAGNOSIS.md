@@ -2,7 +2,7 @@
 
 ## 结论
 
-本次最有力的根因链路是：**公司 SPScan 从 non-live 近期真实流量抽样中取得旧请求及有效认证，经过内网 ALB 重放并修改字段；OpenCode 把不同消息 ID 当成新输入，TG 按新 ID 各回显一次。**
+目前最有证据支持的候选解释是：**SPScan 类扫描从 non-live 真实流量样本取得旧请求及认证，修改字段后经 ALB 重放；OpenCode 把不同 ID 收成新消息，TG 各回显一次。** 前半段的具体采样记录与扫描任务尚未取得，不能当作本次逐跳链路已证实。
 
 这已超出“看起来像扫描”的初步判断：已取得两台 ALB 节点原始记录，并找到 Information Security 官方文档对 UA、时段、流量抽样与 non-live 保留认证的直接说明。正式的扫描任务 ID、出口映射和当次 Basic/Cookie 原始头未取得，不冒称安全团队已逐任务确认。
 
@@ -53,7 +53,7 @@ Information Security 官方页《Black Box Scanner - Scanning Features》，page
 
 当前 ID schema **只要求以 `msg_` 开头**。扫描修改 ID 时附加了引号、模板和算术探测片段，仍通过校验；新的 ID 绕过旧 ID 去重，形成 14 条新消息。prompt 默认唤醒模型，导致后续两条文字回复。
 
-这是“合法认证下的重放被当成真实用户操作”，不是 Telegram 多发，也不是轮换复制、模型自动复述或本机定时任务。237 次成功与 14 条新增的差别有幂等实现和实际数据库记录支撑；日志没有保存每次请求体，不把每一个 200 都臆测成可逐条还原的 payload。
+这是“合法认证下的重放被当成真实用户操作”，不是 Telegram 多发，未发现轮换复制、模型自动复述或本机定时任务造成此次异常的证据。237 次成功与 14 条新增的差别有幂等实现和实际数据库记录支撑；日志没有保存每次请求体，不把每一个 200 都臆测成可逐条还原的 payload。
 
 这些注入式片段是保存下来的 ID 数据。没有据此执行任何片段，也没有证据表明这些表达式在服务器执行成功。
 
@@ -102,3 +102,7 @@ Guardian 私有 `state/repeated-user-echo-20261218/`，目录 0700、文件 0600
 - Confluence：Black Box Scanner (DAST)，1676218290 v10：
   https://confluence.shopee.io/pages/viewpage.action?pageId=1676218290
 - 原生：`packages/server/src/middleware/authorization.ts`、`process.ts`、`auth.ts`；`packages/core/src/session/session.ts`、`session/inbox.ts`；`packages/schema/src/session-message.ts`；`packages/app/src/runtime/server/api.ts`；`packages/cli/src/services/web-ui.ts`；`packages/core/src/plugin/goal.ts`。
+
+## 用户质疑后的新增核对
+
+已在两ALB节点取得相同hash的部署代码，证实采集请求头/正文并发送Kafka的实现确实存在；独立事故复盘2790488893记录SPScan曾对nonlive产生真实覆盖写副作用。详见SAMPLING-EVIDENCE.md（Guardian对应wiki/spscan-sampling-evidence-recheck-20261218.md）。代码存在不等于本请求已采样，更不等于本次任务归属已确认；具体采样消息→扫描任务仍缺直接关联。
