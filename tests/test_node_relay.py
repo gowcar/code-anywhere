@@ -191,4 +191,3 @@ class NodeRelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(installed['KeepAlive'])
         self.assertEqual(run.call_args_list[-1].args[0][0:2], ['launchctl', 'bootstrap'])
         self.assertNotIn('im.sxf.code-anywhere.node-agent', repr(run.call_args_list))
-
