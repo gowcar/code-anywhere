@@ -123,16 +123,13 @@ async def cmd_model(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"⚠️ {exc}")
         return
 
-    async def progress(text: str) -> None:
-        await update.message.reply_text(text)
-
-    note = await _apply_model(cwd, topic_id, req, catalog, progress)
+    note = await _apply_model(cwd, topic_id, req, catalog)
     text, markup = _model_menu(cwd, catalog, note)
     await update.message.reply_text(text, parse_mode="HTML", reply_markup=markup)
 
 
 async def _model_callback(query, update: Update, data: str) -> None:
-    """/model 菜单按钮：点了立即切换，菜单原地刷新"""
+    """Apply the requested settings when the terminal is idle."""
     from src import model_menu, model_prefs
     cwd = _update_cwd(update)
     if not cwd:
@@ -147,14 +144,10 @@ async def _model_callback(query, update: Update, data: str) -> None:
     if req is None:
         await query.answer("已是当前设置" if data != model_menu.PREFIX + "n" else "")
         return
-    await query.answer("正在切换…")
+    await query.answer()
     topic_id = query.message.message_thread_id or query.message.chat_id
 
-    async def progress(text: str) -> None:
-        with contextlib.suppress(Exception):
-            await query.edit_message_text(f"⏳ {text}")
-
-    note = await _apply_model(cwd, topic_id, req, catalog, progress)
+    note = await _apply_model(cwd, topic_id, req, catalog)
     text, markup = _model_menu(cwd, catalog, note)
     try:
         await query.edit_message_text(text, parse_mode="HTML", reply_markup=markup)
@@ -162,12 +155,17 @@ async def _model_callback(query, update: Update, data: str) -> None:
         await query.message.reply_text(text, parse_mode="HTML", reply_markup=markup)
 
 
-async def _apply_model(cwd: str, topic_id: int, req, catalog: list[dict], progress) -> str:
+async def _apply_model(cwd: str, topic_id: int, req, catalog: list[dict]) -> str:
     """把 /model 请求落到偏好并重启终端；返回给用户看的结果说明（失败也写在说明里）。"""
     from src import model_prefs, permissions
     async with _project_locks.setdefault(cwd, asyncio.Lock()):
         current = backends.get_backend(cwd)
         target = req.engine or current
+        changed = any(v is not None for v in (req.model, req.effort, req.permission))
+        current_pane = await _find_pane_for_project(cwd)
+        if current_pane and (changed or target != current):
+            if reason := await _terminal_change_blocked(cwd, current_pane, current):
+                return reason
         if target == "codex" and req.effort and not req.model:
             # 没指定模型时，按项目将使用的模型校验 effort
             slug = model_prefs.get(cwd, "codex").get("model") or _running_model(cwd, "codex")
@@ -175,23 +173,18 @@ async def _apply_model(cwd: str, topic_id: int, req, catalog: list[dict], progre
             if efforts and req.effort not in efforts:
                 return f"⚠️ {slug} 不支持 effort「{req.effort}」，可选：{' / '.join(efforts)}"
         if target != current:
-            old_pane = await _find_pane_for_project(cwd)
-            if old_pane:
-                await backends.command("tmux", "send-keys", "-t", old_pane, "Escape")
             backends.set_backend(cwd, target)
             from src.api_server import retire_project_watchers
             retire_project_watchers(cwd, target)
             stop_typing(topic_id)
-        changed = any(v is not None for v in (req.model, req.effort, req.permission))
         if target == "codex":
             model_prefs.update(cwd, "codex", model=req.model, effort=req.effort)
             if req.permission:
                 permissions.set_mode(cwd, req.permission)
         else:
             model_prefs.update(cwd, "claude", model=req.model, effort=req.effort, permission=req.permission)
-        pane = await _find_pane_for_project(cwd)
+        pane = current_pane if target == current else await _find_pane_for_project(cwd)
         if changed and pane:
-            await progress("正在按新设置重启终端，当前回合会中断，随后接回原会话…")
             try:
                 from src import model_switch
                 return await model_switch.restart(cwd, topic_id)
@@ -203,6 +196,37 @@ async def _apply_model(cwd: str, topic_id: int, req, catalog: list[dict], progre
             await register_pane_watcher(pane, cwd)
             return ""
         return "下一条消息启动终端时生效。"
+
+
+async def _terminal_change_blocked(cwd: str, pane: str, backend: str) -> str | None:
+    """Consult the real turn as well as the screen before replacing a CLI."""
+    from src import api_server, turn_status
+    from src.abort import claude_has_queue, claude_running, codex_input, codex_running
+    from src.agent_sessions import screen_state, tail_events
+
+    screen = await _capture_pane(pane)
+    status, _ = screen_state(screen)
+    active_states = {"running", "retrying", "error_pending"}
+    if backend == "codex":
+        found = await backends.codex_transcript(pane, cwd)
+        if found:
+            latest = next((state for event in reversed(tail_events(found[1], limit=2 << 20))
+                           if (state := turn_status.lifecycle(event))), None)
+            if (latest or turn_status.get(found[0])).get("activity") in active_states:
+                status = "running"
+    if status == "running" or claude_running(screen) or codex_running(screen) or claude_has_queue(screen):
+        return "当前任务正在进行。任务完成后再切换设置。"
+    if status == "waiting_confirmation" or menu_open(screen):
+        return "当前任务正在等你确认。处理确认后再切换设置。"
+    if (codex_input(screen) if backend == "codex" else _claude_composer_has_draft(screen)):
+        return "终端里已有未提交的文字。提交或清空输入框后再切换设置。"
+    if any(info.get("tmux_pane") == pane and info.get("backend", "claude") == backend
+           and (info.get("turn_status") or {}).get("activity") in active_states
+           for info in api_server.terminal_sessions.values()) and backend != "codex":
+        return "当前任务正在进行。任务完成后再切换设置。"
+    if status != "waiting_input":
+        return "暂时读不到终端状态。请打开 /screen 检查终端后再切换设置。"
+    return None
 
 
 def _running_model(cwd: str, engine: str) -> str:
@@ -539,7 +563,10 @@ async def cmd_permissions(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     async with _project_locks.setdefault(cwd, asyncio.Lock()):
         if mode:
-            await update.message.reply_text("正在切换权限，当前回合会中断，随后恢复原会话。")
+            pane = await _find_pane_for_project(cwd)
+            if pane and (reason := await _terminal_change_blocked(cwd, pane, "codex")):
+                await update.message.reply_text(reason)
+                return
             try:
                 await permissions.apply_mode(cwd, mode, update.message.chat_id,
                                              update.message.message_thread_id or update.message.chat_id)

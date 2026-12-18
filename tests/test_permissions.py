@@ -16,6 +16,7 @@ class PermissionTests(unittest.IsolatedAsyncioTestCase):
                    patch.object(backends, 'PREFERENCES_FILE', Path(self.cwd) / 'backends.json'),
                    patch.object(backends, 'SESSIONS_FILE', Path(self.cwd) / 'sessions.json'),
                    patch.object(api_server, 'terminal_sessions', {}),
+                   patch.object(bot, '_capture_pane', AsyncMock(return_value='› Ask Codex to do anything')),
                    patch('src.model_prefs.PREFS_FILE', Path(self.cwd) / 'prefs.json'),
                    patch('src.model_prefs.codex_models', return_value=[])]
         for p in patches: p.start(); self.addCleanup(p.stop)
@@ -115,6 +116,22 @@ class PermissionTests(unittest.IsolatedAsyncioTestCase):
              patch.object(model_switch.asyncio, 'sleep', AsyncMock()):
             self.assertIn('新会话', await model_switch.restart(self.cwd, 12))
         accept.assert_awaited_with('%1', wait=0.5)
+
+    async def test_model_mutation_does_not_interrupt_native_turn_between_spinner_updates(self):
+        backends.set_backend(self.cwd, 'codex')
+        rollout = Path(self.cwd) / 'rollout.jsonl'
+        rollout.write_text(json.dumps({'type': 'event_msg', 'payload': {'type': 'task_started', 'turn_id': 'busy'}}) + '\n')
+        with patch.object(bot, 'auth_check', return_value=True), \
+             patch.object(bot, '_update_cwd', return_value=self.cwd), \
+             patch.object(bot, '_find_pane_for_project', AsyncMock(return_value='%1')), \
+             patch.object(backends, 'codex_transcript', AsyncMock(return_value=('native-id', str(rollout)))), \
+             patch.object(backends, 'command', AsyncMock()) as command, \
+             patch('src.model_switch.restart', AsyncMock()) as restart:
+            await bot.cmd_model(self.update, SimpleNamespace(args=['codex', 'full']))
+        self.assertIsNone(permissions.get_override(self.cwd))
+        restart.assert_not_awaited()
+        command.assert_not_awaited()
+        self.assertIn('任务完成后再切换设置', self.message.reply_text.call_args.args[0])
 
     async def test_failed_restart_restores_saved_preference(self):
         backends.set_backend(self.cwd, 'codex')

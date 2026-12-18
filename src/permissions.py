@@ -55,20 +55,20 @@ async def apply_mode(cwd: str, mode: str, chat_id: int, topic_id: int) -> str:
     if pane and not found:
         raise RuntimeError("无法确认当前会话 ID，未重启终端。请先在 Codex 中发一条消息后重试。")
     previous = get_override(cwd)
-    # Resolve and validate everything before interrupting the old native turn.
+    # Resolve and validate everything before restarting the idle terminal.
     sid = found[0] if found else None
     model = (api_server.terminal_sessions.get(sid) or {}).get("model")
     env_args = []
     for key in set(backends.codex_env_keys()) | {"CODEX_HOME", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"}:
         if value := os.getenv(key):
             env_args += ["-e", f"{key}={value}"]
+    if pane and (reason := await bot._terminal_change_blocked(cwd, pane, "codex")):
+        raise RuntimeError(reason)
     set_mode(cwd, mode)
     try:
         if pane:
             backends.remember_codex(cwd, sid)
             argv = backends.codex_launch_args(cwd, resume_id=sid, model=model)
-            await backends.command("tmux", "send-keys", "-t", pane, "Escape")
-            await asyncio.sleep(0.5)
             bot.stop_typing(topic_id)
             await backends.command("tmux", "respawn-pane", "-k", "-t", pane, "-c", cwd, *env_args, *argv)
             # Require the exact old thread to be open before reporting success.

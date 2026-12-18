@@ -512,18 +512,19 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
             await bot.cmd_model(update, SimpleNamespace(args=['codex']))
             set_backend.assert_not_called()
 
-    async def test_switch_interrupts_old_turn_and_attaches_selected_backend(self):
+    async def test_switch_leaves_idle_old_pane_untouched_and_attaches_selected_backend(self):
         cwd = self.temp.name
         message = SimpleNamespace(message_thread_id=12, chat_id=34, reply_text=AsyncMock())
         update = SimpleNamespace(effective_user=SimpleNamespace(id=77), message=message)
         with patch.object(bot, 'auth_check', return_value=True), \
              patch.object(bot, '_update_cwd', return_value=cwd), \
              patch.object(bot, '_find_pane_for_project', AsyncMock(side_effect=['%old', '%new'])), \
+             patch.object(bot, '_capture_pane', AsyncMock(return_value='❯ ')), \
              patch.object(backends, 'command', AsyncMock()) as command, \
              patch.object(api_server, 'register_pane_watcher', AsyncMock(return_value=True)) as register:
             await bot.cmd_model(update, SimpleNamespace(args=['gpt']))
         self.assertEqual(backends.get_backend(cwd), 'codex')
-        command.assert_awaited_once_with('tmux', 'send-keys', '-t', '%old', 'Escape')
+        command.assert_not_awaited()
         register.assert_awaited_once_with('%new', cwd)
         self.assertIn('（Codex）', message.reply_text.call_args.args[0])
 

@@ -95,7 +95,7 @@ class CallbackFlowTests(unittest.IsolatedAsyncioTestCase):
             await bot._model_callback(query, update, query.data)
         req = apply.await_args.args[2]
         self.assertEqual((req.engine, req.model, req.effort), (None, None, "max"))
-        query.answer.assert_awaited_with("正在切换…")
+        query.answer.assert_awaited_once_with()
         text = query.edit_message_text.await_args.args[0]
         self.assertIn("已重启终端并接回原会话。", text)
         self.assertIsNotNone(query.edit_message_text.await_args.kwargs["reply_markup"])

@@ -75,7 +75,7 @@ def render(project: str, cur: Current, catalog: list[dict], note: str = "") -> t
     text = (f"<b>{html.escape(project)}</b>\n"
             f"当前：{html.escape(model_label)}（{'Codex' if cur.engine == 'codex' else 'Claude'}）"
             f" · effort {effort_label} · 权限 {model_prefs.PERMISSION_BUTTONS[cur.permission]}\n"
-            "点按钮立即切换，终端会重启并接回原会话。同一引擎内换模型，上下文保留；"
+            "任务结束后可以切换。终端重启后会接回原会话。同一引擎内换模型，上下文保留；"
             "换到另一个引擎（Claude / Codex）会接回那边上次的会话，两边上下文不共享。")
     if note:
         text += f"\n\n{note}"

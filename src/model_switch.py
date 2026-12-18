@@ -1,6 +1,6 @@
 """按 /model 偏好重启项目终端，并接回同一个原生会话（历史不丢）。
 
-调用方持有该项目的输入锁；与 permissions.apply_mode 相同，先中断当前回合再 respawn。
+调用方持有项目输入锁，本模块在重启前再次检查终端是否空闲。
 """
 import asyncio
 import logging
@@ -26,8 +26,8 @@ async def restart(cwd: str, topic_id: int) -> str:
         sid = next((s for s, v in api_server.terminal_sessions.items()
                     if v.get("tmux_pane") == pane and v.get("backend", "claude") == "claude"), None)
         argv = backends.claude_launch_args(cwd, resume_id=sid)
-    await backends.command("tmux", "send-keys", "-t", pane, "Escape")  # 中断当前回合，不退出 CLI
-    await asyncio.sleep(0.5)
+    if reason := await bot._terminal_change_blocked(cwd, pane, backend):
+        raise RuntimeError(reason)
     bot.stop_typing(topic_id)
     await backends.command("tmux", "respawn-pane", "-k", "-t", pane, "-c", cwd,
                            *backends.launch_env_args(backend), *argv)
