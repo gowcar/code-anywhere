@@ -118,7 +118,7 @@ class Provisioner:
                 private_json(grant['proxy_config'], doc)
 
     async def health(self, node):
-        if not node.get('registered') and node.get('legacy_config'):
+        if (not node.get('registered') or node.get('transport') == 'outbound_https') and node.get('legacy_config'):
             # Old Agents predate node.health but already support signed
             # project-bound node.info. Check them without installing anything.
             connection = NodeConnection(node['legacy_config'])

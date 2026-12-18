@@ -27,7 +27,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from src.config import BOT_PORT
+from src.config import BOT_PORT, WORKER_ROLE
 from src import backends
 from src import liveness
 from src import projects
@@ -1484,7 +1484,7 @@ async def handle_session_input(request: web.Request) -> web.Response:
 
 
 def create_api_app() -> web.Application:
-    app = web.Application()
+    app = web.Application(client_max_size=2 * 1024 * 1024)
     from src import agent_sessions
     app.router.add_get("/agent/sessions", agent_sessions.handle_list)
     app.router.add_get("/agent/sessions/{id}", agent_sessions.handle_status)
@@ -1495,6 +1495,9 @@ def create_api_app() -> web.Application:
             return web.json_response({'error':'Native collaboration adapter is not enabled'},status=503)
         return await agent_sessions.hub.native_request(request)
     app.router.add_post('/agent/native',native_tools)
+    if WORKER_ROLE != 'guardian':
+        from src.node_agent.relay import add_routes as node_routes
+        node_routes(app)
     from src import browser_pool
     browser_pool.add_routes(app)
     # Hook callbacks

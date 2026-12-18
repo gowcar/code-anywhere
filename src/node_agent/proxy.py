@@ -47,6 +47,9 @@ class NodeConnection:
         raw = json.dumps(message).encode() + b"\n"
         if len(raw) > MAX_FRAME:
             raise ValueError("Node request is too large")
+        if config.get('relay_url'):
+            from .relay_client import call
+            return await call(config, message)
         async with self.lock:
             sent = False
             try:

@@ -133,7 +133,7 @@ class NodeWizardTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*self.wizard.tasks.values())
         text = panel.edit_text.await_args.args[0]
         self.assertIn('m4 · 🟢 在线', text)
-        self.assertIn('家中电脑 · ⚫ 离线', text)
+        self.assertIn('家中电脑 · ⚫ 连接不可达 · 设备状态未知', text)
         await self.command(self.wizard.callback, self.update(callback='nd:detail:' + node_key(one)))
         labels = [r[0].text for r in self.message.reply_text.await_args.kwargs['reply_markup'].inline_keyboard]
         for label in ['在此节点新建项目', '名称：m4', '默认工作区：~/workspace', '连接：work-mac',

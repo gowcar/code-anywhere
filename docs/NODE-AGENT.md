@@ -1,5 +1,36 @@
 # Project-scoped Node Agent
 
+## Outbound HTTPS connection and new sessions
+
+Already-paired Macs can use the Node Agent's outbound HTTPS connection instead
+of an SSH reverse tunnel. Guardian `/nodes` → device → **修复连接 · Node Agent 直连**
+provides a code-only installer to run once on that Mac, as its paired login user.
+It retains the executor and all pairing keys locally, installs a separate launchd
+connection service, reconnects automatically after network changes, and never
+replays a dispatched write or command. If a broken old transport prevents pushing
+the update, this one local step is required; changing a prompt cannot restore it.
+
+The HTTP relay authenticates the paired node and every operation with the existing
+signing grants, expiry and durable nonce rejection. The executor independently
+checks the same signed operation. Only the poll and public installer routes are
+exposed through the HTTPS ingress; the signed RPC route is loopback-only. Relay
+failure does not prevent the independent Guardian from starting or chatting.
+
+The global `ca_nodes` MCP discovers devices from the same `/nodes` registry in
+all new project sessions. File/command access through these account tools requires
+an explicitly owner-enabled **Trusted Full** device, an enabled existing grant,
+and matching current local/remote execution revisions. Project-isolated devices
+still require their specific project binding; discovery does not expand grants.
+Per-project memory remains separate. The model cannot grant itself device Full.
+
+`/nodes` reports **连接不可达 · 设备状态未知** when its current transport fails;
+that is not evidence the computer is powered off. Installing MCP tools, pairing a
+device and having a live connection are distinct states, checked independently.
+
+The original SSH bootstrap/transport below remains supported for legacy devices
+and management operations that require it. Enabling the outbound connector moves
+file, command, status and job-poll traffic off SSH without restarting the executor.
+
 ## Execution permissions in Telegram
 
 Guardian `/nodes` → select a device → **执行权限** offers **项目隔离** and

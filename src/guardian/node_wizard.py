@@ -115,7 +115,7 @@ class NodeWizard:
             value = {'label': '⚠️ 身份需核对' if exc.code == 'identity' else '⚫ 离线 / Agent 未就绪',
                      'error': str(exc), 'time': time.monotonic()}
         except (NodeUnavailable, TimeoutError, OSError):
-            value = {'label': '⚫ 离线 / 连接不可达', 'time': time.monotonic()}
+            value = {'label': '⚫ 连接不可达 · 设备状态未知', 'time': time.monotonic()}
         except Exception:
             value = {'label': '⚠️ 检查未完成', 'time': time.monotonic()}
         self.status[node['id']] = value
@@ -190,6 +190,8 @@ class NodeWizard:
             connection_label = f"{connection['user']}@{connection['host']}:{connection['port']}"
         else:
             connection_label = node.get('ssh_host') or '使用现有项目连接'
+        if node.get('transport') == 'outbound_https':
+            connection_label = 'Node Agent 主动 HTTPS 连接 · 自动重连'
         lines.append('连接：' + connection_label)
         lines.append('新项目默认工作区：' + (node.get('workspace_root') or '尚未设置'))
         mode = info.get('ready', {}).get('execution_mode', node.get('execution_mode', 'project'))
@@ -210,6 +212,7 @@ class NodeWizard:
             workspace_label = '~' + workspace_label[len(node['home'].rstrip('/')):]
         lines.append('下方设置项已显示当前值，点击可修改。')
         buttons = [('在此节点新建项目', 'project:' + key), ('检查连接 · ' + self.status_label(node), 'check:' + key),
+                   ('修复连接 · Node Agent 直连', 'direct:' + key),
                    ('名称：' + node['name'], 'rename:' + key), ('默认工作区：' + workspace_label, 'workspace:' + key),
                    ('连接：' + connection_label, 'connection:' + key),
                    ('执行权限：' + mode_label(mode), 'execution:' + key), ('移除节点', 'remove:' + key),
@@ -556,7 +559,7 @@ class NodeWizard:
                     await self.detail(message, node, refresh=True)
                 except ValueError as exc:
                     await self.reply(message, str(exc))
-        elif key in {'detail', 'check', 'edit', 'rename', 'workspace', 'connection', 'upgrade', 'remove', 'project', 'execution'}:
+        elif key in {'detail', 'check', 'edit', 'rename', 'workspace', 'connection', 'upgrade', 'remove', 'project', 'execution', 'direct'}:
             node = self.find(action)
             if not node:
                 await self.reply(message, '节点已移除或列表过期，请用 /nodes 刷新。')
@@ -571,6 +574,15 @@ class NodeWizard:
             elif key == 'execution':
                 await self.probe(node)
                 await self.begin(update, self.execution_snapshot(node), mode=key)
+            elif key == 'direct':
+                from src.node_agent.link_installer import install_command
+                try:
+                    command = install_command(node['id'])
+                except ValueError:
+                    await self.reply(message, 'Node HTTPS 接入地址尚未配置，请联系 Guardian 完成服务器设置。')
+                else:
+                    await self.reply(message, node['name'] + '：请在这台 Mac 已配对的登录账号下打开终端，执行一次：\n\n'
+                        + command + '\n\n它只安装自动重连通道，不改项目授权或业务文件，不需要复制密钥；完成后用 /nodes 刷新。')
             else:
                 await self.begin(update, node, mode=key)
         elif key == 'resume':

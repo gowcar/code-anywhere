@@ -59,9 +59,12 @@ class NodeRegistry:
                 continue
             projects = nodes.setdefault(nid, {}).setdefault('projects', [])
             projects.append({'id': grant['project_id'], 'directories': grant['roots'], 'enabled': grant['enabled']})
+            doc = load_config(grant['proxy_config'])
+            if doc.get('relay_url'):
+                nodes[nid].update(transport='outbound_https', relay_url=doc['relay_url'])
+                nodes[nid].setdefault('legacy_config', grant['proxy_config'])
             if nodes[nid].get('id'):
                 continue
-            doc = load_config(grant['proxy_config'])
             command = doc['ssh_command']
             alias = command[-2] if len(command) >= 3 and Path(command[0]).name == 'ssh' else None
             if not alias or not SSH_HOST.fullmatch(alias):
