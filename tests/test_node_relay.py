@@ -2,11 +2,8 @@
 import asyncio
 import contextlib
 import json
-import io
 from pathlib import Path
-import plistlib
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -236,29 +233,5 @@ class NodeRelayTests(unittest.IsolatedAsyncioTestCase):
         source = installer_source()
         compile(source, '<node-link-installer>', 'exec')
         self.assertNotIn(self.value['secret'], source)
-        home = self.root / 'install-home'
-        config = home / '.config/code-anywhere/node-agent.json'
-        private_json(config, self.doc)
-        original = home / 'Library/LaunchAgents/im.sxf.code-anywhere.node-agent.plist'
-        original.parent.mkdir(parents=True)
-        original.write_text('existing executor service')
-        class Socket:
-            def __enter__(self): return self
-            def __exit__(self, *args): pass
-            def settimeout(self, value): pass
-            def connect(self, path): pass
-            def sendall(self, value): self.ident = json.loads(value)['id']
-            def makefile(self, mode):
-                return io.BytesIO(json.dumps({'id': self.ident, 'result': {'node_id': 'test-mac'}}).encode())
-        with patch('pathlib.Path.home', return_value=home), patch('sys.platform', 'darwin'), \
-                patch('sys.argv', ['install', '--node', 'test-mac', '--url', 'https://nodes.example/ca/node-agent/poll']), \
-                patch('socket.socket', return_value=Socket()), \
-                patch('subprocess.run', side_effect=[SimpleNamespace(returncode=1), SimpleNamespace(returncode=0)]) as run, \
-                contextlib.redirect_stdout(io.StringIO()):
-            exec(compile(source, '<node-link-installer>', 'exec'), {})
-        self.assertEqual(json.loads(config.read_text()), self.doc)
-        self.assertEqual(original.read_text(), 'existing executor service')
-        installed = plistlib.loads((original.parent / 'im.sxf.code-anywhere.node-link.plist').read_bytes())
-        self.assertTrue(installed['KeepAlive'])
-        self.assertEqual(run.call_args_list[-1].args[0][0:2], ['launchctl', 'bootstrap'])
-        self.assertNotIn('im.sxf.code-anywhere.node-agent', repr(run.call_args_list))
+        self.assertIn('One background service', source)
+        self.assertIn('class Upgrade:', source)

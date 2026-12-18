@@ -1,14 +1,35 @@
-# Project-scoped Node Agent
+# Node Agent
 
 ## Outbound HTTPS connection and new sessions
 
-Already-paired Macs can use the Node Agent's outbound HTTPS connection instead
-of an SSH reverse tunnel. Guardian `/nodes` → device → **修复连接 · Node Agent 直连**
-provides a code-only installer to run once on that Mac, as its paired login user.
-It retains the executor and all pairing keys locally, installs a separate launchd
-connection service, reconnects automatically after network changes, and never
-replays a dispatched write or command. If a broken old transport prevents pushing
-the update, this one local step is required; changing a prompt cannot restore it.
+Node Agent is an independent remote command/file execution service. Its connection
+does not require SSH. Guardian `/nodes` → device → **修复连接 · Node Agent 直连**
+provides an installer for an already-paired Mac, run by its paired login user with
+Python 3.10+. This is an upgrade, not enrollment of an unpaired device.
+
+The executor and outbound connection run in one process, supervised by one
+`im.sxf.code-anywhere.node-agent` launchd service and a named **Code Anywhere Node
+Agent.app**. The installer preserves identity, signing grants, permissions,
+business files, job history and existing account environment. It removes the old
+separate `node-link` service only after the integrated Agent establishes a verified
+connection. Background-item display remains subject to macOS refreshing its list;
+the installer never resets the user's system-wide background-item database.
+
+Repeating an identical healthy installation returns `unchanged`, without rewriting
+or restarting the service. Upgrades refuse running jobs. Configuration and launchd
+files are backed up with owner-only access; failed startup or missing end-to-end
+connectivity restores the prior configuration and loaded services.
+
+`outbound_urls` in the node's owner-only configuration is an ordered list of HTTPS
+poll endpoints. Configure the direct internal endpoint first and the public
+endpoint second. A failed endpoint falls through to the next one; a successful
+fallback periodically retries the preferred endpoint. Network failures use bounded
+exponential backoff and jitter. The server holds each poll for at most 20 seconds.
+No incoming port is needed on the Mac, and a dispatched operation is never replayed.
+Agent state, endpoint, last success and categorized errors are available through
+`node.info` and the owner-only `state/connection.json`; logs omit payloads and keys.
+The server's `projects.json` `node_urls` configures endpoints in generated install
+commands. Providing the same `--url` flag more than once also sets endpoint order.
 
 The HTTP relay authenticates the paired node and every operation with the existing
 signing grants, expiry and durable nonce rejection. The executor independently

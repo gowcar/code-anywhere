@@ -140,6 +140,13 @@ def service(release, node_id):
                 'WorkingDirectory': str(release), 'RunAtLoad': True, 'KeepAlive': True,
                 'ThrottleInterval': 5, 'Umask': 63,
                 'StandardOutPath': str(state / 'daemon.log'), 'StandardErrorPath': str(state / 'daemon-error.log')}
+        if path.exists():
+            previous = plistlib.loads(path.read_bytes())
+            if previous.get('EnvironmentVariables', {}).get('CODE_ANYWHERE_NODE_RELEASE'):
+                # Preserve the named single-service application on later management upgrades.
+                spec = {**previous, 'WorkingDirectory': str(release),
+                        'EnvironmentVariables': {**previous.get('EnvironmentVariables', {}),
+                            'PYTHONPATH': str(release), 'CODE_ANYWHERE_NODE_RELEASE': release.name}}
         wanted = plistlib.dumps(spec)
         target = 'gui/' + str(os.getuid()) + '/' + label
         active = subprocess.run(['launchctl', 'print', target], capture_output=True).returncode == 0
