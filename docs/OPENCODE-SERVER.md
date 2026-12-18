@@ -51,7 +51,7 @@ add a blanket `ask` rule that overrides the operator's global preference.
 ## Topology and failure boundaries
 
 ```text
-internal private DNS -> test/sg90 ALB (TLS) -> myserver 10.71.1.34:8000 HTTP
+internal private A -> myserver 10.71.1.34:443 OpenResty (TLS) -> 8000 HTTP
 external DNS A -> HK Caddy 149.104.29.42 -> WireGuard 10.88.0.4:19452 -> 8000
 Telegram Gateway -> compatibility Runtime + opt-in OpenCode adapter -> 8000
                  -> independent Guardian (native CLI, separate process/state)
@@ -64,17 +64,18 @@ It forwards WebUI, API, SSE, and WebSocket traffic to the same engine on myserve
 There is no second OpenCode/session database on HK. Provider credentials and
 OpenCode session content remain in the per-user runtime directory.
 
-The current private domain is `code.buddy.test.shopee.io`. The user created
-its test/sg90 Private WAN ALB listener (493159); TLS terminates there using
-`wildcard.nonlive.buddy-shopee-io.api.ISRG`. The backend is plain HTTP directly
-to native OpenCode at `10.71.1.34:8000`. Private DNS resolves through
-`tigs2lpd.nlb.sgw.shopee.io`; public DNS returns NXDOMAIN. DNS and ALB changes
-remain owned by the user. Earlier live/SG7/SG10 reachability failures do not
-represent the current working test ingress.
+The current private domain is `code.buddy.test.shopee.io`. On 2026-12-18 the owner
+requested removal of the ALB hop. Private A record 11608934 now points directly
+to `10.71.1.34`, TTL 30, through completed SWP-13080516. OpenResty terminates TLS
+with `wildcard.nonlive.buddy-shopee-io.api.ISRG` and proxies to the same native
+engine at `10.71.1.34:8000`. Its exact `/ca/node-agent/poll` and
+`/ca/node-agent/install.py` routes reach Runtime; Node RPC remains loopback-only.
+The old ALB listener 493159 is retained unchanged and is no longer the DNS path.
+This migration does not prove that previously captured requests can never replay.
 
 The former `codeanywhere.buddy.shopee.io` ingress is retired. Its local
-OpenResty 443 vhost and protected certificate files are legacy assets, not the
-certificate source for the current ALB entrance. The old native 4096 and
+OpenResty vhost and live-domain certificate are legacy assets, separate from the
+current test-domain certificate. The old native 4096 and
 temporary OpenResty 19453 listeners are closed.
 
 The previous public ACME challenge delegation request SWP-13011341 is CANCELLED.
@@ -84,14 +85,21 @@ assets and must not be enabled for this corrected plan. The independent
 `scripts/opencode-check-internal.py` verifies normal CA trust, hostname,
 WebUI and the shared session on the explicitly supplied HTTPS ingress.
 
-Certificate binding, renewal and delivery for the active private entrance
-belong to the platform-managed ALB. Verify the certificate actually served by
-the ALB when investigating renewal; local OpenResty certificate files do not
-control this entrance. No local automatic certificate delivery was installed.
+CertMS renews the existing platform certificate. Local delivery is handled by
+`scripts/opencode-sync-certificate.py` and the six-hour
+`code-anywhere-opencode-certificate-sync.timer`. The service uses the owner's
+SMC identity to download only this exact certificate through the official export
+API. It validates trust, hostname, remaining validity and certificate/key match,
+then switches a versioned pair under `/etc/code-anywhere/tls/code-buddy-test/current`,
+tests/reloads OpenResty, and verifies the certificate served by the local address.
+Failures roll the pointer back; an unchanged certificate does not reload nginx.
+Download/authentication failures retain the serving certificate and report a failed
+sync; they do not imply renewal. Renew the owner's SMC login if authentication expires.
+The owner-only report is `~/.local/state/code-anywhere/opencode-certificate-sync.json`.
 
 `code-anywhere-opencode-certificate.timer` checks the certificate actually
 served by `code.buddy.test.shopee.io` over trusted TLS every six hours.
-The service passes `--hostname` and `--certificate-manager alb` explicitly.
+The service passes `--hostname` and `--certificate-manager local` explicitly.
 DNS failures are reported separately from certificate verification failures;
 changing the target resets notification history to avoid false recovery alerts.
 It alerts the Guardian Thread at

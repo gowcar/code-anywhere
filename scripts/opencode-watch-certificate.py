@@ -61,7 +61,7 @@ def message(current):
         return f"OpenCode 内网 HTTPS 证书检查已恢复正常，有效至 {date}。"
     action = ("请检查 ALB 绑定证书及平台续期、下发状态。"
               if current.get("certificate_manager") == "alb" else
-              "CertMS 平台续期不等于本机已更新；请同步最新证书后校验并重载 OpenResty。")
+              "请检查本机证书同步服务、SMC 授权与 OpenResty 重载状态；平台续期不等于本机已更新。")
     return (f"OpenCode 内网证书到期提醒：{current['hostname']} 剩余 {current['days_left']} 天，"
             f"有效至 {date}。{action}")
 
