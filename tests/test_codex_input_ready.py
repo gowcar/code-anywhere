@@ -83,7 +83,7 @@ class CodexInputReadyTests(unittest.IsolatedAsyncioTestCase):
         typing.assert_not_called()
         mark.assert_not_called()
         register.assert_not_awaited()
-        self.assertIn("本条没有发出", message.reply_text.await_args.args[0])
+        self.assertIn("本条未发送", message.reply_text.await_args.args[0])
 
 
 if __name__ == "__main__":

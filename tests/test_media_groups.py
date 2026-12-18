@@ -38,7 +38,9 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
                    patch.object(bot, '_find_pane_for_project', AsyncMock(return_value='%1')),
                    patch.object(bot, '_inject_tmux', self.inject),
                    patch.object(bot, 'start_typing'),
-                   patch('src.api_server.mark_tg_input'),
+                   patch('src.cli_delivery.reserve', return_value=True),
+                   patch('src.cli_delivery.advance'),
+                   patch('src.api_server.expect_pane_watcher'),
                    patch('src.api_server.mark_tg_reply_target'),
                    patch('src.api_server.register_pane_watcher', AsyncMock(return_value=True))]
         for p in patches:
@@ -56,7 +58,8 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
         await bot.handle_message(first, self.context)
         await bot.handle_message(second, self.context)
         await asyncio.gather(*self.tasks)
-        self.inject.assert_awaited_once_with('%1', '@.attachments/1.jpg\n@.attachments/2.jpg\n这是手机端看到的')
+        self.inject.assert_awaited_once()
+        self.assertEqual(self.inject.await_args.args, ('%1', '@.attachments/1.jpg\n@.attachments/2.jpg\n这是手机端看到的'))
         self.assertEqual(self.download.await_count, 2)
         first.message.reply_text.assert_awaited_once()
         second.message.reply_text.assert_not_awaited()
@@ -80,7 +83,8 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_single_photo_unchanged_no_wait(self):
         await bot.handle_message(update(1, '单图', group=None), self.context)
-        self.inject.assert_awaited_once_with('%1', '@.attachments/1.jpg\n单图')
+        self.inject.assert_awaited_once()
+        self.assertEqual(self.inject.await_args.args, ('%1', '@.attachments/1.jpg\n单图'))
         self.assertEqual(self.tasks, [])
 
     async def test_unauthorized_album_not_buffered_or_downloaded(self):

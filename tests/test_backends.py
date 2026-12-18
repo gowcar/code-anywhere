@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from src import backends, api_server, bot
+from src import backends, api_server, bot, cli_delivery
 
 
 def item(kind, text, uid='msg-1'):
@@ -260,6 +260,7 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.patches = [patch.object(backends, 'PREFERENCES_FILE', Path(self.temp.name) / 'backends.json'),
+                        patch.object(cli_delivery, 'DB', Path(self.temp.name) / 'delivery.sqlite3'),
                         patch.object(backends, 'SESSIONS_FILE', Path(self.temp.name) / 'sessions.json'),
                         patch.object(api_server, '_bot', SimpleNamespace(send_message=AsyncMock())),
                         patch.object(api_server, 'terminal_sessions', {}),
@@ -294,6 +295,17 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(backends, 'pane_processes', AsyncMock(return_value=['123'])), \
              patch.object(backends, 'command', AsyncMock(return_value=files)):
             self.assertIsNone(await backends.codex_transcript('%2', '/a'))
+
+    async def test_clear_preserves_old_fd_but_resolves_only_successor(self):
+        old, new = (Path(self.temp.name) / f'rollout-{sid}.jsonl' for sid in ('old', 'new'))
+        for path, sid in ((old, 'old'), (new, 'new')):
+            path.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': sid, 'cwd': '/a'}}) + '\n')
+        old_fd = f'f10\nau\nn{old}'
+        new_fd = f'\nf20\nau\nn{new}'
+        with patch.object(backends, 'pane_processes', AsyncMock(return_value=['123'])), \
+             patch.object(backends, 'command', AsyncMock(side_effect=['123 old', old_fd, '123 old', old_fd + new_fd])):
+            self.assertIsNone(await backends.codex_transcript('%2', '/a'))
+            self.assertEqual(await backends.codex_transcript('%2', '/a'), ('new', str(new)))
 
     async def test_partial_utf8_line_and_duplicate_message_sent_once(self):
         cwd = self.temp.name; backends.set_backend(cwd, 'codex')
@@ -470,11 +482,13 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
         order = []
         def snapshot():
             order.append('snapshot'); return {'/old-rollout': 1234}
-        def expect(pane, cwd, offsets, input_text):
+        def expect(pane, cwd, offsets):
             order.append('persist')
             self.assertEqual(offsets, {'/old-rollout': 1234})
-            self.assertEqual(input_text, 'new input')
-        async def inject(*args): order.append('inject')
+            self.assertEqual(cli_delivery.latest(34, 206)['state'], 'prepared')
+        async def inject(*args, before_enter, verify_codex):
+            order.append('inject')
+            before_enter()
         with patch.object(bot, 'auth_check', return_value=True), \
              patch.object(bot.config, 'CHAT_ID', 34), \
              patch.object(bot.projects, 'get_path', return_value=cwd), \
@@ -489,8 +503,10 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
              patch.object(api_server, 'expect_pane_watcher', side_effect=expect), \
              patch.object(api_server, 'register_pane_watcher', AsyncMock(return_value=True)) as register:
             await bot._handle_message(update, SimpleNamespace(bot=object()))
-        self.assertEqual(order, ['snapshot', 'persist', 'inject'])
-        register.assert_awaited_once_with('%33', cwd, start_offsets={'/old-rollout': 1234})
+            await bot._handle_message(update, SimpleNamespace(bot=object()))
+        self.assertEqual(order, ['snapshot', 'persist', 'inject', 'snapshot'])
+        self.assertEqual(cli_delivery.latest(34, 206)['state'], 'submitted')
+        register.assert_not_awaited()
 
     async def test_stale_claude_hook_ignored_after_switch(self):
         cwd = self.temp.name; backends.set_backend(cwd, 'codex')

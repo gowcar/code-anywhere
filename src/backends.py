@@ -126,6 +126,8 @@ item_completed events. lsof is present on the supported macOS host.
 """
     for pid in await pane_processes(pane, "codex"):
         try:
+            retired = await command("tmux", "show-options", "-pqv", "-t", pane, "@ca_codex_retired")
+            retired_pid, _, retired_sids = retired.partition(" ")
             files = await command(procinfo.LSOF, "-a", "-p", pid, "-Ffan")
             candidates = set()
             access = None
@@ -161,6 +163,10 @@ item_completed events. lsof is present on the supported macOS host.
                     matches = procinfo.cwd(pid) == str(requested_cwd)
                 if matches:
                     sid = payload.get("id") or payload.get("session_id")
+                    # /new can leave the previous writable descriptor open while
+                    # the successor hasn't written its first prompt yet.
+                    if retired_pid == pid and sid in retired_sids.split():
+                        continue
                     if sid:
                         candidates.add((sid, str(path)))
             if len(candidates) == 1:
@@ -168,6 +174,17 @@ item_completed events. lsof is present on the supported macOS host.
         except (OSError, ValueError, RuntimeError, asyncio.TimeoutError):
             continue
     return None
+
+
+async def retire_codex_rollout(pane: str, sid: str) -> None:
+    """Persist the /new boundary on the running terminal, across bridge restarts."""
+    pids = await pane_processes(pane, "codex")
+    if len(pids) == 1:
+        prior = await command("tmux", "show-options", "-pqv", "-t", pane, "@ca_codex_retired")
+        pid, _, ids = prior.partition(" ")
+        retired = (ids.split() if pid == pids[0] else []) + [sid]
+        await command("tmux", "set-option", "-p", "-t", pane, "@ca_codex_retired",
+                      " ".join([pids[0], *dict.fromkeys(retired)]))
 
 
 def codex_transcript_offsets() -> dict[str, int]:

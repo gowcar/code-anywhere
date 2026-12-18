@@ -125,6 +125,7 @@ class ClearSessionTests(unittest.IsolatedAsyncioTestCase):
         ])
         command = AsyncMock()
         with patch.object(bot.backends, "get_backend", return_value="codex"), \
+             patch.object(bot.backends, "codex_transcript", AsyncMock(return_value=None)), \
              patch.object(bot, "_find_pane_for_project", AsyncMock(return_value="%9")), \
              patch.object(bot, "_capture_pane", screens), \
              patch.object(bot.backends, "command", command), \

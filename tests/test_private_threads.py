@@ -74,7 +74,9 @@ class RoutingTests(unittest.TestCase):
              patch("src.api_server.register_pane_watcher", AsyncMock(return_value=True)), \
              patch.object(bot, "start_typing"), patch.object(bot, "_inject_tmux", AsyncMock()) as inject, \
              patch("src.liveness.react", AsyncMock()) as react, \
-             patch.object(bot, "_transcript_position", AsyncMock(return_value=None)):
+             patch.object(bot, "_capture_pane", AsyncMock(return_value="› Ask Codex to do anything")), \
+             patch("src.cli_delivery.reserve", return_value=True), patch("src.cli_delivery.advance"), \
+             patch("src.api_server.expect_pane_watcher"):
             asyncio.run(bot._handle_message(upd, SimpleNamespace(bot=None)))
         inject.assert_awaited_once()
         react.assert_not_called()
@@ -90,6 +92,8 @@ class RoutingTests(unittest.TestCase):
     def test_reply_quote_only_when_session_idle(self):
         import asyncio
         from unittest.mock import AsyncMock
+        async def inject(pane, text, *, before_enter, verify_codex):
+            before_enter()
         for screen, quoted in (("› Ask Codex to do anything", True), ("◦ Working (16s • esc to interrupt)", False)):
             msg = SimpleNamespace(message_thread_id=4704, chat_id=42, chat=SimpleNamespace(type="private"), text="新问题",
                                   caption=None, photo=None, document=None, video=None, video_note=None, audio=None,
@@ -102,8 +106,9 @@ class RoutingTests(unittest.TestCase):
                  patch.object(bot, "_find_pane_for_project", AsyncMock(return_value="%1")), \
                  patch("src.api_server.register_pane_watcher", AsyncMock(return_value=True)), \
                  patch.object(bot, "_capture_pane", AsyncMock(return_value=screen)), \
-                 patch.object(bot, "_transcript_position", AsyncMock(return_value=None)), \
-                 patch.object(bot, "_inject_tmux", AsyncMock()), \
+                 patch("src.cli_delivery.reserve", return_value=True), patch("src.cli_delivery.advance"), \
+                 patch("src.api_server.expect_pane_watcher"), \
+                 patch.object(bot, "_inject_tmux", inject), \
                  patch("src.api_server.mark_tg_reply_target") as mark:
                 asyncio.run(bot._handle_message(upd, SimpleNamespace(bot=None)))
             self.assertEqual(mark.called, quoted, screen)
@@ -121,6 +126,7 @@ class RoutingTests(unittest.TestCase):
             with patch.object(bot, "auth_check", return_value=True), \
                  patch.object(bot.projects, "get_path", return_value="/w/ca"), \
                  patch.object(bot.backends, "get_backend", return_value=backend), \
+                 patch.object(bot.backends, "codex_transcript", AsyncMock(return_value=None)), \
                  patch.object(bot, "_find_pane_for_project", AsyncMock(return_value="%1")), \
                  patch.object(bot, "_capture_pane", AsyncMock(return_value=screen)), \
                  patch.object(bot.backends, "command", AsyncMock()) as command, \

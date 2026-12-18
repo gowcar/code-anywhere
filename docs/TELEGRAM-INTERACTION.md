@@ -74,6 +74,23 @@ Processed forwarding cursors retain the existing six-hour / 1 MiB resume limits.
 Delivery is not transactional with Telegram: a crash after Telegram accepts a
 message but before the processed cursor is saved can still cause a duplicate.
 
+For Telegram input sent to a CLI, record its Telegram message ID, input hash
+and pre-submit log offsets before writing to the terminal. Record the exact
+native user event when it appears. A repeated Telegram update must not submit
+the prompt again. Reply to the original Telegram message with `/delivery` to
+check its receipt. If a Worker stops after hitting Enter and before the native
+CLI logs the message, retain the submission record and resume watching without
+sending Enter again. A timer alone must not generate a failed-delivery warning.
+
+When Codex opens a new conversation, keep its predecessor out of transcript
+discovery even if the old file is still open for writing. Paste Telegram text
+as a single block. Check that it reached the composer before pressing Enter.
+Only create the Codex Thinking draft when the CLI records a new turn.
+
+`/screen` and `/model` without settings are read-only. Changes that require a
+CLI restart can be made once the terminal is idle. Model and permission buttons
+explain how to proceed when a turn, confirmation or desktop draft is present.
+
 ## Verification
 
 Verify Thinking, growing drafts, native Stop, final persistence without duplicates,

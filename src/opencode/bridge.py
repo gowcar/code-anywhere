@@ -307,6 +307,7 @@ class Bridge:
         user = update.effective_user
         if not stopped and (not user or (0 not in self.allowed_users and user.id not in self.allowed_users)):
             raise ApplicationHandlerStop
+        command = ""
         try:
             if stopped:
                 await self.stop(thread)
@@ -326,7 +327,7 @@ class Bridge:
                 command = text.split(maxsplit=1)[0].split("@")[0] if text.startswith("/") else ""
                 if command in {"/abort", "/stop"} or text == STOP_TEXT:
                     await self.stop(thread)
-                elif text == '📸 看终端':
+                elif command == '/screen' or text == '📸 看终端':
                     await self.send(thread, '这个项目使用 OpenCode，无 CLI 终端截图；可用 /status 查看会话，点中断或发送 /stop 停止。',
                                     reply_markup=stop_keyboard())
                 elif command == "/model":
@@ -358,8 +359,10 @@ class Bridge:
                     await self.input(thread, [message], context)
         except Exception as exc:
             log.warning("OpenCode Telegram operation failed (%s)", type(exc).__name__)
-            await self.drafts.pause(thread["topic_id"])
-            await self.send(thread, "OpenCode 操作暂未完成；已持久保存的输入会在重连后重试，可用 /status 查看连接。")
+            if command in {'/model', '/permissions', '/screen', '/status', '/sessions'}:
+                await self.send(thread, "查看会话失败，请稍后重试这条命令。")
+            else:
+                await self.send(thread, "OpenCode 操作失败。已保存的输入会在重连后接续，可用 /status 查看连接。")
         raise ApplicationHandlerStop
 
     async def stop(self, thread):

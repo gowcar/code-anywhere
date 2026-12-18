@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from src import api_server, backends, bot, rotation, telegram_ui, turn_status, watcher_recovery as recovery
+from src import api_server, backends, bot, cli_delivery, rotation, telegram_ui, turn_status, watcher_recovery as recovery
 
 
 def event(kind, text, uid):
@@ -55,6 +55,7 @@ class DelayedBindingTests(unittest.IsolatedAsyncioTestCase):
         self.fake_bot = SimpleNamespace(send_message=AsyncMock(), send_message_draft=AsyncMock())
         for context in (
             patch.object(recovery, 'FILE', self.root / 'pending.json'),
+            patch.object(cli_delivery, 'DB', self.root / 'delivery.sqlite'),
             patch.object(api_server, 'WATCH_OFFSETS_FILE', self.root / 'offsets.json'),
             patch.object(api_server, '_watch_offsets', None),
             patch.object(api_server, '_bot', self.fake_bot),
@@ -89,7 +90,11 @@ class DelayedBindingTests(unittest.IsolatedAsyncioTestCase):
     async def test_late_transcript_recovers_first_reply_without_reinjecting_input(self):
         old = self.root / 'rollout-old.jsonl'
         old.write_text(event('AgentMessage', 'old history must not replay', 'old'))
-        api_server.expect_pane_watcher('%7', self.cwd, {str(old): old.stat().st_size}, input_text='new request')
+        offsets = {str(old): old.stat().st_size}
+        cli_delivery.reserve(42, 101, 7, self.cwd, '%7', 'codex', 'new request', offsets)
+        cli_delivery.advance(42, 101, 'sending')
+        cli_delivery.advance(42, 101, 'submitted')
+        api_server.expect_pane_watcher('%7', self.cwd, offsets)
         with patch.object(backends, 'codex_transcript', AsyncMock(return_value=None)):
             self.assertFalse(await api_server.register_pane_watcher('%7', self.cwd, _attempts=1))
         self.assertTrue(recovery.pending())
@@ -104,6 +109,8 @@ class DelayedBindingTests(unittest.IsolatedAsyncioTestCase):
             inject.assert_not_awaited()
             self.fake_bot.send_message.assert_awaited_once()
             self.assertIn('recovered first reply', self.fake_bot.send_message.await_args.kwargs['text'])
+            self.assertEqual(cli_delivery.latest(42, 7, 101)['state'], 'accepted')
+            await api_server.retry_watcher_bindings_once()
             self.assertEqual(recovery.pending(), {})
             await asyncio.sleep(.6)  # commit the processed byte cursor
             await api_server.stop_watchers()

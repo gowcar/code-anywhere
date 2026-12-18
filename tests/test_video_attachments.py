@@ -75,6 +75,8 @@ class VideoAttachmentTests(unittest.IsolatedAsyncioTestCase):
              patch.object(bot, '_find_pane_for_project', AsyncMock(return_value='%1')), \
              patch.object(api_server, 'register_pane_watcher', AsyncMock(return_value=True)), \
              patch.object(bot, 'start_typing'), \
+             patch('src.cli_delivery.reserve', return_value=True), patch('src.cli_delivery.advance'), \
+             patch.object(api_server, 'expect_pane_watcher'), \
              patch.object(bot, '_inject_tmux', AsyncMock()) as inject:
             await bot._handle_message(update, SimpleNamespace(bot=None))
         inject.assert_awaited_once()
@@ -99,6 +101,8 @@ class VideoAttachmentTests(unittest.IsolatedAsyncioTestCase):
              patch.object(bot, '_find_pane_for_project', AsyncMock(return_value='%1')), \
              patch.object(api_server, 'register_pane_watcher', AsyncMock(return_value=True)), \
              patch.object(bot, 'start_typing'), \
+             patch('src.cli_delivery.reserve', return_value=True), patch('src.cli_delivery.advance'), \
+             patch.object(api_server, 'expect_pane_watcher'), \
              patch.object(bot, '_inject_tmux', AsyncMock()) as inject:
             await bot._handle_message(update, SimpleNamespace(bot=None), parts)
         return inject

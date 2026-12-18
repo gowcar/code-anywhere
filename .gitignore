@@ -78,3 +78,4 @@ logs/*.json
 .reply-keyboard.json
 .session-rotation.json
 recon/
+.cli-delivery.sqlite3*

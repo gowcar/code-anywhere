@@ -464,7 +464,7 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
     if not topic_id:
         return False
     backend = backends.get_backend(cwd)
-    from src import watcher_recovery
+    from src import cli_delivery, watcher_recovery
     if start_offsets is not None:
         expect_pane_watcher(pane_id, cwd, start_offsets)
     pending = watcher_recovery.get(cwd, backend, topic_id)
@@ -484,6 +484,10 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
         elif claude_info := await _claude_identity(pane_id, cwd):
             # 钩子给出的准确身份优先：jsonl 还没生成、或同项目有更新的旧会话时都不会认错
             sid, latest = claude_info["session_id"], Path(claude_info["transcript_path"])
+            if pending and (successor := cli_delivery.claude_successor(cwd, topic_id, latest, projects.claude_dir(cwd))):
+                latest, sid = successor, successor.stem
+                claude_info = {"session_id": sid, "cwd": cwd, "transcript_path": str(latest)}
+                await backends.remember_claude(pane_id, claude_info)
         else:  # 兼容没有 pane 标签的老终端：按日志文件推断
             proj_path = projects.claude_dir(cwd)
             files = list(proj_path.glob("*.jsonl")) if proj_path else []
@@ -498,7 +502,8 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
         if attempt + 1 < _attempts:
             await asyncio.sleep(0.5)
     if not latest or not sid:
-        log.warning("[register_pane] no %s transcript: %s pane=%s", backend, cwd, pane_id)
+        log.log(logging.DEBUG if _attempts == 1 else logging.WARNING,
+                "[register_pane] no %s transcript: %s pane=%s", backend, cwd, pane_id)
         return False
     if backend == "codex":
         backends.remember_codex(cwd, sid)
@@ -506,7 +511,7 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
     existing = _watchers.get(sid)
     if sid in terminal_sessions and existing and not existing.done():
         terminal_sessions[sid]["tmux_pane"] = pane_id
-        if pending:
+        if pending and not cli_delivery.awaiting_receipt(cwd, topic_id):
             watcher_recovery.complete(cwd, pending['id'])
         return True
     model = ""
@@ -552,7 +557,7 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
         watch_kwargs["suppressed_async_question_ids"] = recovered_question_ids
     _watchers[sid] = asyncio.create_task(_watch_transcript(
         sid, str(latest), topic_id, config.CHAT_ID, **watch_kwargs))
-    if pending:
+    if pending and not cli_delivery.awaiting_receipt(cwd, topic_id):
         watcher_recovery.complete(cwd, pending['id'])
     log.info("[register_pane] %s %s pane=%s sid=%s topic=%s offset=%s", backend, Path(cwd).name, pane_id, sid, topic_id, start_pos)
     return True
@@ -1050,7 +1055,17 @@ async def _watch_transcript(session_id: str, path: str, topic_id: int, chat_id: 
                             # 来源是 web/终端真人 → 在 TG 永久显示 👤，保证 3 端历史一致
                             from_tg = _consume_tg_input(topic_id, text)
                             recovered_tg = _consume_recovered_input(path, text, event_end)
-                            if _is_human and not from_tg and not recovered_tg:
+                            receipt = None
+                            if cwd and not event.get('isCompactSummary') and not event.get('isMeta'):
+                                from src import cli_delivery
+                                receipt = cli_delivery.accept(chat_id, topic_id, cwd, backend, path,
+                                                              event_end - len(raw_line), text)
+                                if receipt is not None:
+                                    log.info("[receipt] accepted message=%s native_session=%s", receipt, session_id)
+                                    if chat_id < 0 and topic_id:
+                                        liveness.note_user_message(topic_id, receipt)
+                                        asyncio.create_task(liveness.react(_bot, chat_id, receipt, "👀"))
+                            if _is_human and not from_tg and not recovered_tg and receipt is None:
                                 liveness.note_activity(topic_id)
                                 try:
                                     for chunk in split_user_message(text):
