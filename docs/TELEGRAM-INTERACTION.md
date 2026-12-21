@@ -22,10 +22,10 @@ Passing text round trips alone is not sufficient.
   must not be described as an idle conversation or another competing status.
 - Preserve `/model` buttons, effort/permission selection, reactions, quote replies,
   albums, inbound downloads, and outbound file delivery.
-- Private project Threads use one persistent composer keyboard. Its full-width
-  `⚙️ model · effort · context(used%)` key opens `/model`. The lower row has
-  `📸 看终端` on the left and `⏹ 中断` on the right. For OpenCode, `看终端`
-  reads the native session status. Use `context(—)` when usage is unavailable.
+- Private project Threads use one persistent composer keyboard row. It has
+  `⚙️ model·effort·used%` for `/model`, `📸 看终端`, and `⏹ 中断` from left to
+  right. Telegram clients determine the button widths. For OpenCode, `看终端`
+  reads the native session status. Use `—` when context usage is unavailable.
   Attach the keyboard to durable project replies. Private progress cards and
   alerts carry no keyboard so the Bot API can edit them in place. Group
   status cards retain inline controls. Menus for explicit decisions stay with
