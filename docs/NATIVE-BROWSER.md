@@ -8,7 +8,7 @@
 
 需要资源检查时用 `ca_browser_resource_check`，在部署服务器执行浏览器池自己的固定槽位与内存保护检查；远端Node项目无需服务器Shell权限。Chrome冷启动最多等待60秒，同槽位并发初始化串行；只握手未建立WebSocket的客户端也会归还租用。
 
-登录、SSO、验证码等需要本人操作时，Agent 先打开相应页面，再调用 `ca_browser_request_help(reason)`。该 Thread 的 Telegram Topic 会出现浏览器接管按钮，用户操作同一实例；期间工具操作被阻断。用户完成后通知通过稳定 Thread 队列送到当前代，不会发给同目录的另一个 CLI。然后用 `ca_browser_help_status` 查询并取新快照继续。没有绑定 Topic 时明确返回不可用。
+2026-12-21 起优先遵守单一渠道闭环：WebUI 任务先使用同渠道安全登录或接管入口；普通登录不自动转 TG。只有必要 MFA/独立设备批准或当前渠道缺少必需安全能力，说明原因并按用户选择后，才跨渠道。`ca_browser_request_help` 目前只提供 TG 接管，不能伪称是已有 WebUI 接管入口；任务原本在 TG 或用户选择此必要方式时，Agent 才先打开相应页面再调用它。该 Thread 的 Telegram Topic 会出现浏览器接管按钮，用户操作同一实例；期间工具操作被阻断。用户完成后通知通过稳定 Thread 队列送到当前代，不会发给同目录的另一个 CLI。然后用 `ca_browser_help_status` 查询并取新快照继续。没有绑定 Topic 时明确返回不可用。
 
 截图以原生图片内容返回，支持快照、点击、输入、标签页等。不要退出账号、清除登录资料或关闭共享浏览器；仅关闭自己不再使用的标签。`ca_browser_close` 不暴露给原生工具。
 
