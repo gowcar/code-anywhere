@@ -21,7 +21,11 @@ import tempfile
 import urllib.request
 
 VERSION = "2.5.1"
-SHA256 = "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def"
+RELEASES = {
+    "x64": "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def",
+    "arm64": "6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372",
+}
+ARCHITECTURES = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 
 
 def configure(root: Path, workspace: Path, binary: Path, port: int, key: str, base_url: str, model: str,
@@ -99,19 +103,23 @@ def main():
     parser.add_argument("--base-url", required=True, help="OpenAI Responses-compatible provider endpoint")
     parser.add_argument("--model", default="gpt-6.1-sol")
     parser.add_argument("--api-key-env", default="ANTHROPIC_API_KEY")
+    parser.add_argument("--binary", type=Path, help="Use an existing verified OpenCode v2 executable")
     parser.add_argument("--start", action="store_true", help="Enable/start the independent systemd user service")
     args = parser.parse_args()
-    if platform.system() != "Linux" or platform.machine() not in {"x86_64", "amd64"}:
-        parser.error("This pinned release installer currently supports Linux x86_64")
+    arch = ARCHITECTURES.get(platform.machine().lower())
+    if platform.system() != "Linux" or arch is None:
+        parser.error("This systemd installer supports Linux x86_64 and arm64")
     if not 1024 <= args.port <= 65535:
         parser.error("Choose an unprivileged port between 1024 and 65535")
     install = Path.home() / ".local/share/code-anywhere/opencode" / VERSION
-    binary = install / "opencode"
+    binary = args.binary.expanduser().resolve() if args.binary else install / "opencode"
+    if args.binary and (not binary.is_file() or not os.access(binary, os.X_OK)):
+        parser.error("--binary must point to a regular executable file")
     if not binary.exists():
-        url = f"https://github.com/anomalyco/opencode/releases/download/v{VERSION}/opencode-linux-x64.tar.gz"
+        url = f"https://github.com/anomalyco/opencode/releases/download/v{VERSION}/opencode-linux-{arch}.tar.gz"
         with urllib.request.urlopen(url, timeout=90) as response:
             package = response.read()
-        if hashlib.sha256(package).hexdigest() != SHA256:
+        if hashlib.sha256(package).hexdigest() != RELEASES[arch]:
             raise RuntimeError("OpenCode release checksum mismatch")
         install.mkdir(parents=True, exist_ok=True)
         with tarfile.open(fileobj=io.BytesIO(package)) as archive:

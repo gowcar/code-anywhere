@@ -12,7 +12,7 @@ set -euo pipefail
 REPO=$(cat "$HOME/.config/code-anywhere/repo" 2>/dev/null || true)
 [ -n "${REPO}" ] && [ -d "${REPO}" ] || REPO="$HOME/workspace/code-anywhere"
 CONFIG="${CODE_ANYWHERE_CONFIG:-$HOME/.config/code-anywhere/config.env}"
-PORT=$(grep -E '^BOT_PORT=' "${CONFIG}" 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '"'); PORT=${PORT:-5000}
+PORT=$(sed -n 's/^BOT_PORT=//p' "${CONFIG}" 2>/dev/null | tail -1 | tr -d '"' || true); PORT=${PORT:-5000}
 
 restart() {
   if [ "$(uname)" = Darwin ]; then launchctl kickstart -k "gui/$(id -u)/com.code-anywhere"
@@ -27,7 +27,8 @@ health() { curl -s -m 3 "http://127.0.0.1:${PORT}/health" 2>/dev/null || true; }
 
 case "${1:-help}" in
   upgrade)
-    exec bash "${REPO}/install.sh" ;;
+    export CODE_ANYWHERE_DIR="${REPO}"
+    shift; exec bash "${REPO}/install.sh" "$@" ;;
   status)
     echo "版本：$(git -C "${REPO}" log -1 --format='%h %s (%cd)' --date=format:'%Y-%m-%d %H:%M' 2>/dev/null || echo 未知)"
     echo "目录：${REPO}"
@@ -56,6 +57,7 @@ case "${1:-help}" in
     for _ in $(seq 20); do sleep 1; [ -n "$(health)" ] && { echo "✓ 已重启"; exit 0; }; done
     echo "⚠️ 重启后服务没有响应，ca logs 看原因"; exit 1 ;;
   uninstall)
+    export CODE_ANYWHERE_DIR="${REPO}"
     shift; exec bash "${REPO}/install.sh" --uninstall "$@" ;;
   version|-v|--version)
     git -C "${REPO}" log -1 --format='%h (%cd)' --date=short ;;
