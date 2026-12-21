@@ -9,15 +9,35 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 
+from telegram import KeyboardButton, ReplyKeyboardMarkup
 from telegram.error import BadRequest
 
 log = logging.getLogger("code-anywhere.telegram-ui")
 KEEPALIVE = 10.0
 UPDATE_GAP = 0.6
 PENDING_TEXT = "⏳ 正在处理…"
+STOP_TEXT = "⏹ 中断"
+SCREEN_TEXT = "📸 看终端"
+_MODEL_KEY = re.compile(r"[^,\n]{1,23},[^,\n]{1,12},context\((?:\d{1,3}%|—)\)")
+
+
+def is_model_key(text: str | None) -> bool:
+    return bool(text and _MODEL_KEY.fullmatch(text))
+
+
+def project_keyboard(model=None, effort=None, context_used=None):
+    used = "—" if context_used is None else f"{max(0, min(100, context_used))}%"
+    # Keep the model readable in Telegram's two-column keyboard.
+    name = " ".join((model or "模型").replace(',', ' ').split())[:23] or "模型"
+    strength = " ".join((effort or "默认").replace(',', ' ').split())[:12] or "默认"
+    label = f"{name},{strength},context({used})"
+    return ReplyKeyboardMarkup([[KeyboardButton(label), KeyboardButton(STOP_TEXT)]],
+                               resize_keyboard=True, is_persistent=True,
+                               input_field_placeholder="在当前项目对话")
 
 
 def new_draft_id(topic_id: int) -> int:

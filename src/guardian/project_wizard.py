@@ -21,7 +21,7 @@ from src.opencode.store import Store
 from src.opencode.thread_store import conversation_url
 from src.node_agent.provision import Provisioner
 from src.node_agent.errors import NodeUnavailable, NodeProvisionError
-from .panels import QUICK_ACTIONS, begin_navigation, present_panel
+from .panels import begin_navigation, present_panel, is_quick_action
 
 log = logging.getLogger(__name__)
 
@@ -336,7 +336,7 @@ class ProjectWizard:
         if not self.permitted(update):
             return
         m = update.effective_message
-        if m.text in QUICK_ACTIONS:
+        if is_quick_action(m.text):
             return
         job = self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id)
         if not job or job.get('input_paused') or job['data'].get('kind') == 'node' or job['state'] != 'name':
@@ -545,6 +545,8 @@ This server directory contains connection instructions only.
                     'brain': data.get('brain') or {'path': str(Path(data['directory']) / 'recon/PROGRESS.md')}}))['data']
                 job = self.state.save(job, 'thread', logical_thread_id=thread['id'],
                     web_url=conversation_url(config['public_url'], data['session_id']))
+            from src.opencode.keyboard import session_keyboard
+            keyboard = await session_keyboard(client, data['session_id'])
         data = job['data']
         bridge = Store(Path(config['bridge_state']))
         try:
@@ -566,9 +568,9 @@ This server directory contains connection instructions only.
                 bridge.bind(job['chat_id'], data['topic_id'], data['session_id'], data['directory'])
             key = 'project-welcome:' + job['id']
             if not bridge.sent(key):
-                from src.opencode.bridge import stop_keyboard
                 message = await bot.send_message(chat_id=job['chat_id'], message_thread_id=data['topic_id'],
-                    text=f"{data['name']} 已就绪。\n位置：{data.get('node_name', '服务器')} · {data.get('remote_directory', data['directory'])}\n直接在这里描述需求开始对话。后台更换会话后仍在此 Topic 继续。\n点「⏹ 中断」或发送 /stop 可停止当前会话。", reply_markup=stop_keyboard())
+                    text=f"{data['name']} 已就绪。\n位置：{data.get('node_name', '服务器')} · {data.get('remote_directory', data['directory'])}\n直接在这里描述需求开始对话。后台更换会话后仍在此 Topic 继续。\n点「⏹ 中断」或发送 /stop 可停止当前会话。",
+                    reply_markup=keyboard)
                 bridge.mark(key, message.message_id)
             return self.state.save(job, 'done')
         finally:

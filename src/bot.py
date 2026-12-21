@@ -114,8 +114,7 @@ async def cmd_model(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(model_prefs.format_list(catalog), parse_mode="HTML")
         return
     if not args:
-        text, markup = _model_menu(cwd, catalog)
-        await update.message.reply_text(text, parse_mode="HTML", reply_markup=markup)
+        await _show_model_menu(update.message, cwd, catalog)
         return
     try:
         req = model_prefs.parse(args, backends.get_backend(cwd), catalog)
@@ -257,6 +256,11 @@ def _model_current(cwd: str, catalog: list[dict]):
 def _model_menu(cwd: str, catalog: list[dict], note: str = ""):
     from src import model_menu
     return model_menu.render(Path(cwd).name, _model_current(cwd, catalog), catalog, html_lib.escape(note))
+
+
+async def _show_model_menu(message, cwd: str, catalog: list[dict]) -> None:
+    text, markup = _model_menu(cwd, catalog)
+    await message.reply_text(text, parse_mode="HTML", reply_markup=markup)
 
 
 WORKSPACE_ROOT = Path(os.getenv("WORKSPACE_ROOT", str(Path.home() / "workspace"))).expanduser()
@@ -1529,14 +1533,17 @@ def _update_cwd(update: Update) -> str | None:
 
 
 # 私聊 Thread 模式：输入框下方常驻的快捷按钮（回复键盘）。点了由桥接处理，不转给会话
-KEY_SCREEN, KEY_ABORT = "📸 看终端", "⏹ 中断"
 KEYBOARD_FILE = config.STATE_ROOT / ".reply-keyboard.json"
 
 
-def quick_keyboard():
-    from telegram import ReplyKeyboardMarkup, KeyboardButton
-    return ReplyKeyboardMarkup([[KeyboardButton(KEY_SCREEN), KeyboardButton(KEY_ABORT)]], resize_keyboard=True,
-                               is_persistent=True, input_field_placeholder="在这个 Thread 里继续对话")
+def cli_keyboard(cwd: str, topic_id: int, *, transcript_path: str | None = None):
+    from src import liveness, model_menu, telegram_ui
+    current = _model_current(cwd, [])
+    name = model_menu.claude_name(current.model) if current.engine == "claude" else current.model
+    used = liveness.context_used(topic_id)
+    if current.engine == "codex" and transcript_path:
+        used, _ = liveness.codex_usage(transcript_path)
+    return telegram_ui.project_keyboard(name or current.model, current.effort, used)
 
 
 async def ensure_quick_keyboard(bot, chat_id: int, thread_id: int) -> None:
@@ -1548,27 +1555,34 @@ async def ensure_quick_keyboard(bot, chat_id: int, thread_id: int) -> None:
         done = set()
     if thread_id in done:
         return
+    cwd = projects.get_path(thread_id)
+    if not cwd:
+        return
     await bot.send_message(chat_id=chat_id, message_thread_id=thread_id, disable_notification=True,
-                           text="常用操作已固定在输入框下方：看终端、中断（只作用于当前 Thread）",
-                           reply_markup=quick_keyboard())
+                           text="点左侧查看或切换模型，点右侧中断当前回合。",
+                           reply_markup=cli_keyboard(cwd, thread_id))
     done.add(thread_id)
     KEYBOARD_FILE.write_text(json.dumps(sorted(done)))
 
 
 async def _handle_quick_key(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    from src import model_prefs
+    from src.telegram_ui import SCREEN_TEXT, STOP_TEXT, is_model_key
     message = update.message
-    if not message or message.text not in (KEY_SCREEN, KEY_ABORT):
+    if not message or (message.text not in (SCREEN_TEXT, STOP_TEXT) and not is_model_key(message.text)):
         return False
     if not auth_check(update.effective_user.id):
         return True
     cwd = _update_cwd(update)
     if not cwd:
         await message.reply_text("请在项目 Thread 里使用")
-    elif message.text == KEY_SCREEN:
+    elif message.text == SCREEN_TEXT:
         await _send_screen(message, cwd)
-    else:
+    elif message.text == STOP_TEXT:
         await message.reply_text(await _abort_project(context.bot, cwd, message.chat_id, message.message_thread_id),
                                  parse_mode=None)
+    else:
+        await _show_model_menu(message, cwd, await asyncio.to_thread(model_prefs.codex_models))
     return True
 
 

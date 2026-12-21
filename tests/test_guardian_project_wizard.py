@@ -34,7 +34,9 @@ class Client:
     async def session(self, sid):
         return self.sessions[sid]
 
-    async def request(self, method, path, *, body=None, timeout=None):
+    async def request(self, method, path, *, body=None, params=None, timeout=None):
+        if path.endswith('/context/usage'):
+            return {'data': {'window': {}}}
         self.calls.append((method, path, body))
         if path.endswith('/generate'):
             if self.probe_fails:

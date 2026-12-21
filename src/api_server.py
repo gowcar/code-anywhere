@@ -1102,12 +1102,15 @@ async def _watch_transcript(session_id: str, path: str, topic_id: int, chat_id: 
                                     chunks = split_message(text, render=True)
                                     # 每轮首条 assistant text quote-reply 到触发的用户消息；后续 chunk 不 quote
                                     reply_to = _consume_tg_reply(topic_id)
-                                    for rendered, raw in chunks:
+                                    for index, (rendered, raw) in enumerate(chunks):
                                         send_kwargs = dict(
                                             chat_id=chat_id, message_thread_id=topic_id,
                                             text=f"✦ {rendered}",
                                             parse_mode="HTML",
                                         )
+                                        if index == 0 and chat_id > 0 and topic_id:
+                                            from src.bot import cli_keyboard
+                                            send_kwargs["reply_markup"] = cli_keyboard(cwd, topic_id, transcript_path=path)
                                         if reply_to:
                                             send_kwargs["reply_to_message_id"] = reply_to
                                             reply_to = None  # 只用一次

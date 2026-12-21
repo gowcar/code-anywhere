@@ -12,7 +12,7 @@ from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, CommandHa
 
 from src.memory_access import MemoryAccess
 from src.project_memory import STATES, checked_text
-from .panels import QUICK_ACTIONS, begin_navigation, bind_navigation, navigation_current, present_panel
+from .panels import begin_navigation, bind_navigation, is_quick_action, navigation_current, present_panel
 
 LABELS = {'constraint':'用户约束', 'decision':'决策', 'lesson':'经验', 'fact':'事实',
           'candidate':'候选', 'active':'已启用', 'retired':'已停用'}
@@ -192,7 +192,7 @@ class MemoryUI:
     async def text(self, update, context):
         if not self.permitted(update): return
         m=update.effective_message
-        if m.text in QUICK_ACTIONS: return
+        if is_quick_action(m.text): return
         job=self.state.active(m.chat_id,m.message_thread_id,update.effective_user.id)
         if not job or job.get('input_paused') or job['data'].get('kind')!='memory': return
         begin_navigation(m,job['data'].get('panel_id'))

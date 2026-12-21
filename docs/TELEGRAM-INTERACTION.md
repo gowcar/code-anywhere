@@ -22,6 +22,12 @@ Passing text round trips alone is not sufficient.
   must not be described as an idle conversation or another competing status.
 - Preserve `/model` buttons, effort/permission selection, reactions, quote replies,
   albums, inbound downloads, and outbound file delivery.
+- In private project Threads, attach the composer keyboard to project replies.
+  The left key shows `model,effort,context(used%)` and opens the same menu as
+  `/model`. The right key interrupts the current Thread. Use `context(—)` when
+  the runtime has no measurement. Existing Threads receive the layout with
+  their next reply from the project. Refresh through normal replies without
+  posting a message just to update the percentage.
 - Persist completed output with `sendMessage`; native previews expire after 30s.
 - Stop preview producers before final output, cancellation, errors, and shutdown.
   A slow in-flight draft must finish before the final message can clear it.

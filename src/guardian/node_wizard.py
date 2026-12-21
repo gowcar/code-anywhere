@@ -14,7 +14,7 @@ from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, CommandHa
 from src.node_agent.connection import Enrollment, SSH_USER, authorize_command, transport
 from src.node_agent.errors import NodeProvisionError, NodeUnavailable
 from src.node_agent.registry import IDENTIFIER, SSH_HOST
-from .panels import QUICK_ACTIONS, begin_navigation, bind_navigation, navigation_current, present_panel
+from .panels import begin_navigation, bind_navigation, navigation_current, present_panel, is_quick_action
 
 log = logging.getLogger(__name__)
 RUNNING = {'node_scanning', 'node_checking', 'node_registering', 'node_configuring', 'node_reconnecting', 'node_execution_saving'}
@@ -392,7 +392,7 @@ class NodeWizard:
         if not self.permitted(update):
             return
         m = update.effective_message
-        if m.text in QUICK_ACTIONS:
+        if is_quick_action(m.text):
             return
         job = self.state.active(m.chat_id, m.message_thread_id, update.effective_user.id)
         if not job or job.get('input_paused') or job['data'].get('kind') != 'node' or job['state'] not in TEXT_STATES:

@@ -5,10 +5,14 @@ import asyncio
 from contextvars import ContextVar
 import uuid
 from telegram.error import BadRequest
+from src.telegram_ui import SCREEN_TEXT, STOP_TEXT, is_model_key
 
-QUICK_ACTIONS = {'⏹ 中断', '📸 看终端'}
 _views = {}
 _current_view = ContextVar('guardian_panel_view', default=None)
+
+
+def is_quick_action(text):
+    return text in (SCREEN_TEXT, STOP_TEXT) or is_model_key(text)
 
 
 def begin_navigation(message, panel_id=None):

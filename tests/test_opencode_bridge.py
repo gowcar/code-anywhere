@@ -170,6 +170,25 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.client.request.assert_awaited_with("POST", "/api/session/ses_test/model",
                                               body={"model": {"id": "gpt", "providerID": "yard", "variant": "high"}})
 
+    async def test_reply_keyboard_shows_current_model_and_routes_to_same_model_menu(self):
+        model = {"id": "gpt", "providerID": "yard", "variant": "high"}
+        self.client.session.return_value["model"] = model
+        self.client.request.return_value = {"data": {"window": {"model": model, "measured": 660, "limit": 1000}}}
+        await self.event("session.text.ended", assistantMessageID="msg_answer", ordinal=0, text="Answer")
+        keyboard = self.bot.send_message.await_args.kwargs['reply_markup']
+        label, stop = [button.text for button in keyboard.keyboard[0]]
+        self.assertEqual((label, stop), ('gpt,high,context(66%)', '⏹ 中断'))
+
+        self.client.request.return_value = {"data": [{**model, "name": "GPT"}]}
+        menus = []
+        for text in (label, '/model'):
+            with self.assertRaises(ApplicationHandlerStop):
+                await self.bridge.handle_update(self.stop_update(text=text), None)
+            menus.append(self.bot.send_message.await_args.kwargs['reply_markup'])
+        self.assertEqual(*menus)
+        self.client.prompt.assert_not_awaited()
+        self.client.interrupt.assert_not_awaited()
+
     async def test_expired_callback_answer_does_not_drop_authenticated_selection(self):
         query = SimpleNamespace(data="oc:effort:high", answer=AsyncMock(side_effect=BadRequest("Query is too old")),
                                 edit_message_text=AsyncMock())

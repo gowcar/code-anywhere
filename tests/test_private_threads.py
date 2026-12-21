@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from src import bot
+from src.telegram_ui import SCREEN_TEXT, STOP_TEXT, project_keyboard
 
 
 def update(chat_type, thread_id, chat_id=42):
@@ -46,12 +47,14 @@ class RoutingTests(unittest.TestCase):
     def test_quick_keys_handled_by_bridge_not_forwarded(self):
         import asyncio
         from unittest.mock import AsyncMock
-        for key, target in ((bot.KEY_SCREEN, "_send_screen"), (bot.KEY_ABORT, "_abort_project")):
+        label = project_keyboard('gpt-6.1-sol', 'high', 66).keyboard[0][0].text
+        for key, target in ((SCREEN_TEXT, "_send_screen"), (STOP_TEXT, "_abort_project"), (label, "_show_model_menu")):
             msg = SimpleNamespace(text=key, chat_id=42, message_thread_id=4707, chat=SimpleNamespace(type="private"),
                                   reply_text=AsyncMock())
             upd = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=msg, effective_message=msg)
             with patch.object(bot, "auth_check", return_value=True), \
                  patch.object(bot.projects, "get_path", return_value="/w/desk"), \
+                 patch("src.model_prefs.codex_models", return_value=[]), \
                  patch.object(bot, target, AsyncMock(return_value="⏹ 已中断当前回合")) as handler, \
                  patch.object(bot, "_inject_tmux", AsyncMock()) as inject:
                 asyncio.run(bot.handle_message(upd, SimpleNamespace(bot=None)))

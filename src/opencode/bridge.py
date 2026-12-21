@@ -9,26 +9,21 @@ import logging
 from pathlib import Path
 import aiohttp
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update, KeyboardButton, ReplyKeyboardMarkup
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.ext import ApplicationHandlerStop, TypeHandler
 from telegram.error import BadRequest
 
 from src import renderer
 from src.image_delivery import send_linked_attachments
-from src.telegram_ui import PrivateDrafts
+from src.telegram_ui import PrivateDrafts, SCREEN_TEXT, STOP_TEXT, is_model_key
 
 from .client import OpenCodeClient, OpenCodeError
 from .store import Store, input_id
 from .forms import Forms
+from .keyboard import session_keyboard
 
 log = logging.getLogger("code-anywhere.opencode")
 TERMINAL = {"session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"}
-STOP_TEXT = '⏹ 中断'
-
-
-def stop_keyboard():
-    return ReplyKeyboardMarkup([[KeyboardButton(STOP_TEXT)]], resize_keyboard=True,
-                               is_persistent=True, input_field_placeholder='在当前项目对话；点中断可停止')
 
 
 class Bridge:
@@ -86,17 +81,19 @@ class Bridge:
         log.info("OpenCode Telegram sent topic=%s message=%s", thread["topic_id"], message.message_id)
         return message
 
-    async def text(self, thread, text, key):
+    async def text(self, thread, text, key, *, controls=False):
         for index, (rendered, plain) in enumerate(renderer.split_message(text)):
             part_key = f"{key}:{index}"
             if self.store.sent(part_key):
                 continue
+            markup = (await session_keyboard(self.client, thread['session_id'])
+                      if controls and index == 0 and thread['chat_id'] > 0 else None)
             try:
-                message = await self.send(thread, rendered, parse_mode="HTML")
+                message = await self.send(thread, rendered, parse_mode="HTML", reply_markup=markup)
             except BadRequest as exc:
                 if "parse" not in str(exc).lower():
                     raise
-                message = await self.send(thread, plain)
+                message = await self.send(thread, plain, reply_markup=markup)
             self.store.mark(part_key, message.message_id)
         if not self.store.sent(key + ":files"):
             await send_linked_attachments(self.bot, text, thread["directory"],
@@ -107,7 +104,7 @@ class Bridge:
         key = f"{thread['session_id']}:{message_id}:text:{ordinal}"
         await self.drafts.pause(thread["topic_id"])
         if text.strip():
-            await self.text(thread, text, key)
+            await self.text(thread, text, key, controls=True)
         self.buffers.pop((thread["session_id"], message_id, ordinal), None)
 
     async def echo_user(self, thread, message):
@@ -247,7 +244,7 @@ class Bridge:
         if outcome == "succeeded":
             return
         text = "已停止。" if outcome == "interrupted" else "OpenCode 执行失败，请检查 /status 或服务日志。"
-        await self.text(thread, text, f"{thread['session_id']}:{message_id}:terminal")
+        await self.text(thread, text, f"{thread['session_id']}:{message_id}:terminal", controls=True)
 
     async def pending_permissions(self, thread):
         result = await self.client.request("GET", f"/api/session/{thread['session_id']}/permission")
@@ -327,10 +324,11 @@ class Bridge:
                 command = text.split(maxsplit=1)[0].split("@")[0] if text.startswith("/") else ""
                 if command in {"/abort", "/stop"} or text == STOP_TEXT:
                     await self.stop(thread)
-                elif command == '/screen' or text == '📸 看终端':
+                elif command == '/screen' or text == SCREEN_TEXT:
                     await self.send(thread, '这个项目使用 OpenCode，无 CLI 终端截图；可用 /status 查看会话，点中断或发送 /stop 停止。',
-                                    reply_markup=stop_keyboard())
-                elif command == "/model":
+                                    reply_markup=await session_keyboard(self.client, thread['session_id']))
+                elif command == "/model" or (message.text and is_model_key(message.text)):
+                    command = "/model"
                     await self.models(thread)
                 elif command == "/permissions":
                     rows = [[InlineKeyboardButton(label, callback_data=f"oc:permissions:{value}")]
@@ -350,7 +348,7 @@ class Bridge:
                             InlineKeyboardButton(STOP_TEXT, callback_data='oc:stop:now')]]))
                 elif command:
                     await self.send(thread, "OpenCode 通道支持 /model、/permissions、/status、/stop（中断）；其他设置可在同一会话的 Web/CLI 操作。",
-                                    reply_markup=stop_keyboard())
+                                    reply_markup=await session_keyboard(self.client, thread['session_id']))
                 elif text and await self.forms.text(thread, text):
                     pass
                 elif message.media_group_id:
@@ -392,7 +390,8 @@ class Bridge:
                 except (aiohttp.ClientError, TimeoutError, OpenCodeError):
                     await self.send(thread, "本地排队消息已取消；远端停止尚未确认，连接恢复后可用 /status 检查。")
                 else:
-                    await self.send(thread, '⏹ 中断请求已提交，当前会话的排队消息已取消。', reply_markup=stop_keyboard())
+                    await self.send(thread, '⏹ 中断请求已提交，当前会话的排队消息已取消。',
+                                    reply_markup=await session_keyboard(self.client, thread['session_id']))
         await self.drafts.pause(thread["topic_id"])
 
     async def input(self, thread, messages, context):

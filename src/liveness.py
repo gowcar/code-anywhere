@@ -130,6 +130,15 @@ def codex_usage(path: str | None) -> tuple[int | None, int]:
     return None, 0
 
 
+def context_used(topic_id: int) -> int | None:
+    topic = _topics.get(topic_id)
+    value = topic.snapshot.context if topic else ""
+    if match := re.fullmatch(r"(剩余|已用) (\d+)%", value):
+        percent = int(match[2])
+        return 100 - percent if match[1] == "剩余" else percent
+    return None
+
+
 def human_tokens(n: int) -> str:
     return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
 
