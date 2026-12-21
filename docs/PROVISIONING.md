@@ -1,5 +1,7 @@
 # 新机器部署（./setup）
 
+完整 V2 服务、OpenCode 和远程设备的安装与升级分工见 [V2 安装与升级](V2-INSTALL-UPGRADE.md)。本文说明基础 Telegram 桥接安装器。
+
 一条命令完成 code-anywhere 的安装与自检，可反复执行：每一步先检查，缺什么才问你要不要补。
 
 ```sh

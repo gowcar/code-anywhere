@@ -1,9 +1,9 @@
 # Pinned native WebUI fixes
 
-Code Anywhere carries a small source patch for OpenCode v2.5.1, commit
-`d98c6c183c72d0f9aa66108721b2a27c04936df2`. The resulting local build identifies
-itself as `2.5.1-ca.1`; it is a Code Anywhere build of that upstream version.
-The patch changes frontend discovery and presentation. HTTP/SSE contracts,
+Code Anywhere carries two frontend source patches for OpenCode v2.5.1, commit
+`d98c6c183c72d0f9aa66108721b2a27c04936df2`. The combined release build identifies
+itself as `2.5.1-ca.2`. The patches change frontend discovery, presentation and
+new session defaults. HTTP/SSE contracts,
 session identity and the native engine's execution code are unchanged.
 
 ## Resulting behavior
@@ -23,8 +23,7 @@ session identity and the native engine's execution code are unchanged.
 - Project creation omits an explicit Session title so the native first-user-message
   naming behavior remains active. Project/Topic names remain the user-chosen name.
 
-Patch: `patches/opencode/v2.5.1/project-model-discovery.patch`.
-Only the Python project-wizard/client changes live directly in this repository.
+Patch files are under `patches/opencode/v2.5.1/` in this repository.
 
 ## Reproduce the build
 
@@ -37,16 +36,15 @@ git clone --branch v2.5.1 --depth 1 https://github.com/anomalyco/opencode.git op
 cd opencode-webui
 git rev-parse HEAD
 git apply /absolute/path/to/code-anywhere/patches/opencode/v2.5.1/project-model-discovery.patch
+git apply /absolute/path/to/code-anywhere/patches/opencode/v2.5.1/new-session-default.patch
 bun install --frozen-lockfile
-bun run check
-bun run lint:changed d98c6c183c72d0f9aa66108721b2a27c04936df2
-OPENCODE_VERSION=2.5.1-ca.1 OPENCODE_CHANNEL=latest bun run packages/cli/script/build.ts --single --skip-install
+OPENCODE_VERSION=2.5.1-ca.2 OPENCODE_CHANNEL=latest bun run packages/cli/script/build.ts --single --skip-install
 ```
 
 For this Linux x64 build the executable is
-`packages/cli/dist/cli-linux-x64/bin/opencode`. The verified artifact SHA-256 is
-`ef10c54671010eddf12eb636ad90d40de0a58d0d557513eefab99e201521bd51`.
-Do not substitute this hash for the official release download checksum.
+`packages/cli/dist/cli-linux-x64/bin/opencode`. The Code Anywhere GitHub
+Release packages this build with the upstream license and build provenance.
+Verify the downloaded archive against that release's `SHA256SUMS`.
 
 Run focused frontend tests from `packages/app` with its prescribed browser
 conditions/preloads: `picker-sections.test.ts`, `models.test.ts`,
@@ -56,11 +54,12 @@ discovery, rotation, closed projects and discovery beyond the first page.
 
 ## Release and rollback
 
-Keep the official 2.5.1 executable. Install the built artifact in its own version
-directory and use a dedicated systemd ExecStart drop-in; do not overwrite the
-official file or change ingress. Before the one native-runtime restart, check
-there are no active native executions/jobs and take online database backups.
-Guardian, Gateway, all CLI Agents and remote Node services remain independent.
+For a portable installation, unpack the archive outside the checkout and pass
+the resulting `opencode` executable to `scripts/setup-opencode.py --binary`
+with the settings in [V2 installation](V2-INSTALL-UPGRADE.md). An existing
+installation can retain its official executable and point its native service
+at the separate build during a maintenance window. Check native activity and
+back up the native database before restarting the native runtime.
 
 After release verify authenticated native API/model inventory, both HTTPS
 entrances, frontend assets, actual model inference, naming and Thread routing.
@@ -78,6 +77,6 @@ The titlebar's New session action previously copied the current session/draft's 
 
 Apply `patches/opencode/v2.5.1/new-session-default.patch` after the existing project/model discovery patch. A new titlebar draft retains its directory and resolves the Location's configured model/variant; it does not copy the preceding composer's selection. Existing sessions and drafts keep their explicit choices, and users can select another provider within the new draft. The owning browser regression is `new sessions use the configured provider instead of inheriting Yard from a session or draft` in `e2e/regression/new-session.spec.ts`; it replaces the old story's assertion requiring implicit inheritance. Session tab/model/variant restoration remains covered by `restores each existing session's model and variant when switching tabs`.
 
-This correction updates only WebUI assets. Build the same pinned app with `VITE_OPENCODE_SERVER_MODE=origin` and the existing version, publish to an immutable static release directory, then gracefully reload the existing HTTPS ingress to serve it. Keep native API/auth, SSE/WebSocket and Node routes on their original upstream; proxy missing old hashed assets to the embedded build for existing tabs. HTML and service workers revalidate; hashed assets remain immutable. Preserve the CSP including the generated inline theme-script hash. The native app/server process must remain running, per the app's own instructions.
+An existing deployment with a separate static ingress can update only WebUI assets. Build the same pinned app with `VITE_OPENCODE_SERVER_MODE=origin` and the existing version, publish to an immutable static release directory, then gracefully reload the HTTPS ingress. Keep native API/auth, SSE/WebSocket and Node routes on their original upstream and proxy missing old hashed assets to the embedded build for existing tabs. HTML and service workers revalidate; hashed assets remain immutable. Preserve the CSP including the generated inline theme-script hash.
 
 Roll back only the static routing include/release pointer and reload ingress; preserve application databases, existing model choices and backend configuration. The backend port continues serving the prior embedded UI, so use the maintained HTTPS WebUI entrances to receive this fix. A tab/PWA must load the updated frontend before the changed New session behavior applies.

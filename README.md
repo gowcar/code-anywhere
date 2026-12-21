@@ -1,8 +1,10 @@
-# Code Anywhere
+# Code Anywhere V2
 
-**在手机 Telegram 里，远程驱动你服务器上的 Claude Code 和 Codex。**
+**用 Telegram 管理服务器上的 Codex、Claude Code 和 OpenCode 会话。**
 
-每个项目对应和 bot 私聊里的一个 Thread（也支持话题群组）。你在 Thread 里说话，消息会被送进服务器上那个项目的 CLI 会话；CLI 的回复、状态、截图、权限审批，会实时回到同一个 Thread。电脑上的终端和手机上的 TG 用的是**同一个会话**，随时切换，不丢上下文。
+Telegram 私聊的每个项目话题连接一段会话。Codex 和 Claude Code 复用服务器上已有的 tmux 终端。启用 OpenCode 后，同一原生会话也可从 WebUI 或 OpenCode CLI 打开。Guardian 是独立的管理话题，可以创建项目、连接节点和管理权限。
+
+**已有节点升级**用 `ca upgrade`。**新节点安装**可以从下面的快速开始入手。OpenCode Web、远程 Node Agent 的部署和回滚步骤见 [V2 安装与升级](docs/V2-INSTALL-UPGRADE.md)。GitHub Releases 提供固定版本及可用的构建产物。
 
 ```mermaid
 flowchart LR
@@ -11,6 +13,7 @@ flowchart LR
     gateway <--> runtime["Runtime Worker<br/>普通项目"]
     runtime <-->|tmux 注入 / 读取会话日志| cli1["Claude Code<br/>项目 A"]
     runtime <--> cli2["Codex<br/>项目 B"]
+    runtime <-->|原生 API / SSE| native["OpenCode<br/>WebUI / CLI"]
     guardian <--> cli3["Codex<br/>Guardian"]
     laptop["💻 电脑终端<br/>tmux attach"] <--> cli1
 ```
@@ -18,17 +21,17 @@ flowchart LR
 ## 快速开始（5 步）
 
 **1. 准备好这些**
-- 一台 Linux 机器或 Mac（Ubuntu / Debian 最省事；能 `sudo` 装包更好，没有也行）
-- Telegram 账号，以及 Claude 账号（订阅或 API key）；想用 Codex 再准备 ChatGPT 账号
+- 一台启用 systemd 用户服务的 Linux 主机，作为完整 V2 的服务器。Mac 可运行单进程 CLI 桥接，也可作为 Linux 服务器的远程 Node。
+- Telegram 账号和所选模型的凭据。Guardian 使用 Codex CLI。OpenCode 有独立的模型配置。
 
 **2. 建一个新 bot**：Telegram 找 [@BotFather](https://t.me/BotFather) → `/newbot` → 记下 token。再发 `/mybots` → 选这个 bot → Bot Settings → **Threaded Mode** → 打开。
 > 一个 bot 同一时间只能被一台机器接收，新机器请用新 bot。
 
-**3. 安装**（以后升级也是这一行，每次都拉最新代码）
+**3. 安装 Telegram 桥接**
 ```sh
 curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.sh | bash
 ```
-全程只在两处需要你：粘贴 bot token，在和 bot 的私聊里随便发一句话（自动识别你的账号，只允许你本人用）；Claude / Codex 没登录时会提示你登录。其余（依赖、服务、MCP、技能、规则）全自动，不会问你“要不要装”，也不会覆盖你已有的配置。可以反复执行，`./setup --check` 只检查不改动。
+按安装提示在服务器终端配置 Bot Token，在 Bot 私聊里发送一条消息完成账号绑定，并完成所选 CLI 的登录。以后可重复执行 `./setup` 补齐依赖。使用 `./setup --check` 自检。
 
 装好以后用 `ca` 命令管理（不用再记 curl 那一行）：
 
@@ -47,9 +50,9 @@ curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.s
 curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.sh | bash -s -- --uninstall
 ```
 
-**4. 开始用**：私聊里会自动出现 **Guardian**（独立管理面）、**code-anywhere**（总体协调）和 **issue-desk**（反馈问题）。新项目发 `/new 项目名`（加 `codex` 用 Codex）。
+**4. 开始用**：Linux 部署会建立 **Guardian**、**code-anywhere** 和 **issue-desk**。普通话题里的 `/new 项目名 codex` 创建 CLI 项目。启用 OpenCode 后，进入 Guardian 发送 `/new` 可使用 OpenCode 项目向导。
 
-**5. 想要更多能力，直接在 code-anywhere 的 Thread 里说**，比如“配置 issue 流程”（GitHub 或 GitLab：在 issue-desk 里口头提问题，修好后 `/issues` 点按钮验收）、“用自己的隧道做远程查看”。
+**5. 按需接入 OpenCode 和远程设备**。在 Linux 上完成 [OpenCode 安装与桥接](docs/V2-INSTALL-UPGRADE.md#启用-opencode-webcli-与-telegram) 后，可通过 Guardian 的 `/nodes` 注册其他电脑。需要 GitHub/GitLab 反馈流或远程浏览器时，进入对应话题配置。
 
 它会问你需要的东西，然后帮你配好。
 
@@ -91,11 +94,11 @@ curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.s
 
 - **管理面与项目运行时隔离**：Linux 上 Telegram Gateway、Guardian Worker、Runtime Worker 是三个进程；普通 Runtime 故障时 Guardian 仍可维护和恢复。
 - **服务挂了会自己起来**：systemd / launchd 常驻，开机自启，异常退出后自动重启。
-- **重启不丢消息**：每个会话转发到哪里都记在磁盘上，服务重启后从断点补发。
+- **服务重启后接续工作**：本地保存会话绑定、转发断点和 OpenCode 输入队列。
 - **只认真实的 CLI 会话**：按 tmux 进程和会话日志定位，不会把消息投错项目。
 - **新目录首次启动不吞消息**：自动处理 Claude / Codex 的“信任此目录”确认框。
-- **私聊 Thread 模式（推荐）**：工具调用逐条出现、几秒后消散；长时间思考时每分钟冒一条会消散的“仍在运行”心跳；输入框下方常驻 [📸 看终端] [⏹ 中断] 两个快捷按钮，只作用于当前 Thread。
-- **一眼看出在不在干活**：话题名前的 🟢（干活）🟡（等你）🔴（重试或疑似卡住）；干活时底部有一张状态卡，转圈、用时、token、最近 4 个动作实时滚动，自带 [⏹ 中断] [📸 看终端] 按钮；5 分钟没有真实进展会主动提醒。
+- **私聊快捷操作**：输入框下方有模型、看终端和中断。点模型打开 `/model`，点击中断只作用于当前话题。若客户端把这一排收起了，可点输入框旁的快捷键盘图标。
+- **进度与告警**：CLI 状态卡原地更新，显示用时、用量和当前动作。OpenCode 私聊用临时预览展示工具活动和实际回复流。CLI 长时间无真实进展时会提醒。
 - **失败看得见**：Codex 的模型限流、网关报错等失败会推到话题里，不会默默卡住。
 - **防失忆**：每个项目自动维护 `recon/PROGRESS.md`，会话压缩或重开后先读它接续进度。
 
@@ -140,7 +143,9 @@ flowchart LR
 ## 开发
 
 ```sh
+uv venv .venv
+uv pip install --python .venv/bin/python -r requirements-mcp.txt
 .venv/bin/python -m unittest discover -s tests -q
 ```
 
-代码结构：`src/bot.py`（TG 入口与命令）、`src/api_server.py`（会话日志监听与转发）、`src/backends.py`（Claude / Codex 启动与识别）、`hooks/`（Claude hooks）、`provision/`（安装程序）、`tools/`（`t`、`tmux-tui` 等个人工具）。项目进度与设计决策见 `recon/PROGRESS.md`。
+代码入口有 `src/telegram_gateway/`、`src/guardian/`、`src/runtime/`、`src/opencode/` 和 `src/node_agent/`。`provision/` 是安装和服务模板，`plugins/code-anywhere-v2/` 是 OpenCode 原生插件，`patches/opencode/` 包含可重建的 WebUI 补丁。

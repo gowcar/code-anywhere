@@ -3,6 +3,9 @@
 Code Anywhere integrates the upstream OpenCode engine; it is an independent
 project and is not affiliated with the OpenCode team.
 
+For another node, use the portable [V2 installation and upgrade guide](V2-INSTALL-UPGRADE.md).
+The addresses and certificate procedures below describe a specific deployment.
+
 This deployment serves one work user, with durable Thread-to-Telegram bindings.
 Existing Claude/Codex Topics and the independent Guardian remain available.
 OpenCode owns sessions, tools, provider credentials, model selection, and WebUI.
