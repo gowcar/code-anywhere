@@ -70,3 +70,14 @@ restart alone does not prove the user's mobile client loaded the patched code.
 Rollback removes only this ExecStart override and restarts the native runtime
 under the same idle checks. Preserve the current databases, user input and
 project progress. No schema/data restoration is required for the frontend patch.
+
+
+## New-session model default fix (2026-12-21)
+
+The titlebar's New session action previously copied the current session/draft's composer model into every new draft. Composer choices override agent/global configuration, so an old Yard choice propagated through new sessions even though the server default remained Codex subscription GPT-6.1 Sol / High. API-created-session acceptance on December18 did not cover this browser action.
+
+Apply `patches/opencode/v2.5.1/new-session-default.patch` after the existing project/model discovery patch. A new titlebar draft retains its directory and resolves the Location's configured model/variant; it does not copy the preceding composer's selection. Existing sessions and drafts keep their explicit choices, and users can select another provider within the new draft. The owning browser regression is `new sessions use the configured provider instead of inheriting Yard from a session or draft` in `e2e/regression/new-session.spec.ts`; it replaces the old story's assertion requiring implicit inheritance. Session tab/model/variant restoration remains covered by `restores each existing session's model and variant when switching tabs`.
+
+This correction updates only WebUI assets. Build the same pinned app with `VITE_OPENCODE_SERVER_MODE=origin` and the existing version, publish to an immutable static release directory, then gracefully reload the existing HTTPS ingress to serve it. Keep native API/auth, SSE/WebSocket and Node routes on their original upstream; proxy missing old hashed assets to the embedded build for existing tabs. HTML and service workers revalidate; hashed assets remain immutable. Preserve the CSP including the generated inline theme-script hash. The native app/server process must remain running, per the app's own instructions.
+
+Roll back only the static routing include/release pointer and reload ingress; preserve application databases, existing model choices and backend configuration. The backend port continues serving the prior embedded UI, so use the maintained HTTPS WebUI entrances to receive this fix. A tab/PWA must load the updated frontend before the changed New session behavior applies.

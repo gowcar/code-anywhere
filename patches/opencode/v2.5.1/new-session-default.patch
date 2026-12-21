@@ -1,0 +1,143 @@
+diff --git a/packages/app/e2e/regression/new-session.spec.ts b/packages/app/e2e/regression/new-session.spec.ts
+index 071122b..3946875 100644
+--- a/packages/app/e2e/regression/new-session.spec.ts
++++ b/packages/app/e2e/regression/new-session.spec.ts
+@@ -1660,3 +1660,62 @@ async function expectToken(element: Locator, property: string, token: string) {
+ 
+   await expect(element).toHaveCSS(property, color)
+ }
++
++test("new sessions use the configured provider instead of inheriting Yard from a session or draft", async ({
++  page,
++}) => {
++  const catalog = {
++    all: [
++      {
++        id: "openai",
++        name: "Codex subscription",
++        models: { "gpt-6.1-sol": { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", variants: { high: {} } } },
++      },
++      {
++        id: "yard",
++        name: "Yard work models",
++        models: { "gpt-6.1-sol": { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", variants: { high: {} } } },
++      },
++    ],
++    connected: ["openai", "yard"],
++    default: { providerID: "openai", modelID: "gpt-6.1-sol" },
++  }
++
++  const previous = {
++    id: "ses_existing_yard",
++    title: "Existing Yard session",
++    model: { providerID: "yard", id: "gpt-6.1-sol", variant: "high" },
++  }
++
++  await openSession(page, {
++    name: "ConfiguredNewSession",
++    sessions: [previous],
++    provider: catalog,
++    configEntries: [
++      {
++        type: "document",
++        path: "/config/opencode.json",
++        info: { model: { providerID: "openai", model: "gpt-6.1-sol", variant: "high" } },
++      },
++    ],
++  })
++  const composer = page.locator('[data-component="composer"]')
++  const providerControl = composer.locator('[data-action="composer-model"]')
++  await expect(providerControl).toContainText("Yard work models")
++  await page.getByRole("button", { name: "New session", exact: true }).click()
++  await expect(page).toHaveURL(/\/new-session\?draftId=/)
++  await expect(providerControl).toContainText("Codex subscription")
++  await expect(composer.getByRole("button", { name: "Choose model variant", exact: true })).toHaveText("high")
++
++  // Selecting Yard belongs to this draft; opening another draft must still read the configured default.
++  await composer.locator('[data-action="composer-model"]').click()
++  await page.getByPlaceholder("Search models", { exact: true }).fill("Yard")
++  await page.getByRole("option").filter({ hasText: "GPT-6.1 Sol" }).click()
++  await expect(providerControl).toContainText("Yard work models")
++  await page.getByRole("button", { name: "New session", exact: true }).click()
++  await expect(providerControl).toContainText("Codex subscription")
++
++  // Existing session choices are retained.
++  await page.locator(`[data-titlebar-tab-link][href="${sessionHref(previous.id)}"]`).click()
++  await expect(providerControl).toContainText("Yard work models")
++})
+diff --git a/packages/app/e2e/user-story/model-selection-flow.spec.ts b/packages/app/e2e/user-story/model-selection-flow.spec.ts
+index 1c67e14..40d17b9 100644
+--- a/packages/app/e2e/user-story/model-selection-flow.spec.ts
++++ b/packages/app/e2e/user-story/model-selection-flow.spec.ts
+@@ -156,12 +156,6 @@ test("restores each existing session's model and variant when switching tabs", a
+   await page.getByRole("menuitemradio", { name: "high", exact: true }).click()
+   await expect(variant).toHaveText("high")
+ 
+-  // A new draft starts from the current session's non-default model and chosen variant.
+-  await page.getByRole("button", { name: "New session", exact: true }).click()
+-  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+-  await expect(modelControl).toHaveText("Model BFree")
+-  await expect(variant).toHaveText("high")
+-
+   await page.locator(`[data-titlebar-tab-link][href="${hrefA}"]`).click()
+   await expect(page).toHaveURL(hrefA)
+   await expect(modelControl).toHaveText("Model AFree")
+diff --git a/packages/app/src/shell/titlebar/titlebar.tsx b/packages/app/src/shell/titlebar/titlebar.tsx
+index e60ef64..65ae648 100644
+--- a/packages/app/src/shell/titlebar/titlebar.tsx
++++ b/packages/app/src/shell/titlebar/titlebar.tsx
+@@ -39,7 +39,6 @@ import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/shel
+ import { useGlobal } from "@/runtime/server/runtime"
+ import { ServerConnection, useServers } from "@/runtime/server/registry"
+ import { tabKey, useTabs, type Tab } from "@/shell/tabs/tabs"
+-import type { ComposerState } from "@/composer/persistence"
+ import "./titlebar.css"
+ import { MobileDrawer, MobileDrawerContent, MobileDrawerLabel, MobileDrawerTrigger } from "@/shell/mobile-drawer"
+ import { sessionTabTitle } from "./tab-title"
+@@ -268,7 +267,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+               tabsStoreActions.removeSessions(detail)
+             })
+ 
+-            /** Opens draft `draftID` for the current context. Returns false when there is nothing to open it in. */
++            /** Opens an independent draft using its Location's default model, retaining only the current directory. */
+             const openDraft = (draftID: string) => {
+               const route = layout.route()
+ 
+@@ -280,8 +279,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+                   const pending = tabs.pendingSession(route.server, route.sessionId)
+ 
+                   if (pending) {
+-                    const model = tabs.stateValue<ComposerState>(pending.draft, "prompt")?.model.current()
+-                    void tabs.newDraft({ server: route.server, directory: pending.draft.directory, draftID }, "", model)
++                    void tabs.newDraft({ server: route.server, directory: pending.draft.directory, draftID })
+ 
+                     return true
+                   }
+@@ -296,12 +294,11 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+                     sessionId: activeSession.id,
+                   }
+ 
+-                  const model = tabs.stateValue<ComposerState>(sessionTab, "prompt")?.model.current()
+-                  void tabs.newDraft(
+-                    { server: sessionTab.server, directory: activeSession.location.directory, draftID },
+-                    "",
+-                    model,
+-                  )
++                  void tabs.newDraft({
++                    server: sessionTab.server,
++                    directory: activeSession.location.directory,
++                    draftID,
++                  })
+ 
+                   return true
+                 }
+@@ -311,8 +308,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+ 
+                   if (activeTab?.type !== "draft") return false
+ 
+-                  const model = tabs.stateValue<ComposerState>(activeTab, "prompt")?.model.current()
+-                  void tabs.newDraft({ server: activeTab.server, directory: activeTab.directory, draftID }, "", model)
++                  void tabs.newDraft({ server: activeTab.server, directory: activeTab.directory, draftID })
+ 
+                   return true
+                 }
