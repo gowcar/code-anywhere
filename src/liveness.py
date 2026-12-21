@@ -543,11 +543,12 @@ class Monitor:
             if topic.state == "idle" or not topic.turn_started:
                 _save_cards()
                 return
-        if topic.card_id:  # 编辑时必须带上按钮，否则 TG 会把按钮清掉
-            if not await self._edit(topic.card_id, text, markup=buttons(topic.topic_id)):
+        inline = None if self.private_mode else buttons(topic.topic_id)
+        if topic.card_id:
+            if not await self._edit(topic.card_id, text, markup=inline):
                 topic.card_id = None  # 卡片已不存在（被删或过旧）：下次重发
         else:
-            new_card = await self._send(topic.topic_id, text, silent=True, markup=buttons(topic.topic_id))
+            new_card = await self._send(topic.topic_id, text, silent=True, markup=inline)
             # send_message 本身也会让出执行权；若期间切到 idle，立即删除刚发出的孤儿卡。
             if topic.state == "idle" or not topic.turn_started:
                 if new_card:
@@ -589,7 +590,8 @@ class Monitor:
         reason = snap.detail or "token、会话日志和屏幕内容都没有变化"
         text = (f"⚠️ 疑似卡住：已 {human_elapsed(now - topic.last_progress)} 没有进展\n原因线索：{html.escape(reason)}\n"
                 "可以先看终端，确认后再决定是否中断。")
-        topic.alert_id = await self._send(topic.topic_id, text, silent=False, markup=buttons(topic.topic_id))
+        inline = None if self.private_mode else buttons(topic.topic_id)
+        topic.alert_id = await self._send(topic.topic_id, text, silent=False, markup=inline)
 
     async def update_title(self, topic: Topic, now: float):
         entry = _load_names().get(str(topic.topic_id))
@@ -645,11 +647,12 @@ class Monitor:
 
 
 def buttons(topic_id: int):
-    """状态卡与告警上的按钮：点一下就能看终端或中断，不用敲命令。"""
+    """Inline controls for group chats that use status messages as their entry point."""
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from src.telegram_ui import SCREEN_TEXT, STOP_TEXT
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("⏹ 中断", callback_data=f"lv:abort:{topic_id}", style="danger"),
-        InlineKeyboardButton("📸 看终端", callback_data=f"lv:shot:{topic_id}", style="primary"),
+        InlineKeyboardButton(SCREEN_TEXT, callback_data=f"lv:shot:{topic_id}", style="primary"),
+        InlineKeyboardButton(STOP_TEXT, callback_data=f"lv:abort:{topic_id}", style="danger"),
     ]])
 
 

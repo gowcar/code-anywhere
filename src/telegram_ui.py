@@ -22,20 +22,20 @@ UPDATE_GAP = 0.6
 PENDING_TEXT = "⏳ 正在处理…"
 STOP_TEXT = "⏹ 中断"
 SCREEN_TEXT = "📸 看终端"
-_MODEL_KEY = re.compile(r"[^,\n]{1,23},[^,\n]{1,12},context\((?:\d{1,3}%|—)\)")
+_MODEL_KEY = re.compile(r"⚙️ [^\n]+ · [^\n]+ · context\((?:\d{1,3}%|—)\)")
+_LEGACY_MODEL_KEY = re.compile(r"[^,\n]{1,23},[^,\n]{1,12},context\((?:\d{1,3}%|—)\)")
 
 
 def is_model_key(text: str | None) -> bool:
-    return bool(text and _MODEL_KEY.fullmatch(text))
+    return bool(text and (_MODEL_KEY.fullmatch(text) or _LEGACY_MODEL_KEY.fullmatch(text)))
 
 
 def project_keyboard(model=None, effort=None, context_used=None):
     used = "—" if context_used is None else f"{max(0, min(100, context_used))}%"
-    # Keep the model readable in Telegram's two-column keyboard.
-    name = " ".join((model or "模型").replace(',', ' ').split())[:23] or "模型"
-    strength = " ".join((effort or "默认").replace(',', ' ').split())[:12] or "默认"
-    label = f"{name},{strength},context({used})"
-    return ReplyKeyboardMarkup([[KeyboardButton(label), KeyboardButton(STOP_TEXT)]],
+    name = " ".join((model or "模型").split())[:40] or "模型"
+    strength = " ".join((effort or "默认").split())[:12] or "默认"
+    label = f"⚙️ {name} · {strength} · context({used})"
+    return ReplyKeyboardMarkup([[KeyboardButton(label)], [KeyboardButton(SCREEN_TEXT), KeyboardButton(STOP_TEXT)]],
                                resize_keyboard=True, is_persistent=True,
                                input_field_placeholder="在当前项目对话")
 

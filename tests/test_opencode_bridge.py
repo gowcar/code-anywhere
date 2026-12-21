@@ -141,13 +141,19 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(task.cancelled())
         self.assertEqual(set(self.store.albums()), {'42:8:album'})
 
-    async def test_status_contains_a_working_stop_button(self):
+    async def test_screen_and_status_use_the_persistent_keyboard(self):
         self.bridge.ready.set()
         self.client.session.return_value['id'] = 'ses_test'
-        with self.assertRaises(ApplicationHandlerStop):
-            await self.bridge.handle_update(self.stop_update(text='/status'), None)
-        button = self.bot.send_message.await_args.kwargs['reply_markup'].inline_keyboard[0][0]
-        self.assertEqual(button.callback_data, 'oc:stop:now')
+        self.client.session.return_value['time'] = {'busy': 20, 'idle': 10}
+        for text in ('/status', '/screen', '📸 看终端'):
+            with self.assertRaises(ApplicationHandlerStop):
+                await self.bridge.handle_update(self.stop_update(text=text), None)
+            kwargs = self.bot.send_message.await_args.kwargs
+            self.assertIn('正在处理', kwargs['text'])
+            self.assertTrue(kwargs['reply_markup'].is_persistent)
+            self.assertEqual([b.text for b in kwargs['reply_markup'].keyboard[1]], ['📸 看终端', '⏹ 中断'])
+        self.client.prompt.assert_not_awaited()
+        self.client.interrupt.assert_not_awaited()
 
     async def test_permission_buttons_reply_with_v2_decision(self):
         await self.event("permission.asked", id="per_test", action="shell", resources=["pwd"])
@@ -176,16 +182,17 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.client.request.return_value = {"data": {"window": {"model": model, "measured": 660, "limit": 1000}}}
         await self.event("session.text.ended", assistantMessageID="msg_answer", ordinal=0, text="Answer")
         keyboard = self.bot.send_message.await_args.kwargs['reply_markup']
-        label, stop = [button.text for button in keyboard.keyboard[0]]
-        self.assertEqual((label, stop), ('gpt,high,context(66%)', '⏹ 中断'))
+        label, = [button.text for button in keyboard.keyboard[0]]
+        self.assertEqual(label, '⚙️ gpt · high · context(66%)')
+        self.assertEqual([b.text for b in keyboard.keyboard[1]], ['📸 看终端', '⏹ 中断'])
 
         self.client.request.return_value = {"data": [{**model, "name": "GPT"}]}
         menus = []
-        for text in (label, '/model'):
+        for text in (label, 'gpt,high,context(66%)', '/model'):
             with self.assertRaises(ApplicationHandlerStop):
                 await self.bridge.handle_update(self.stop_update(text=text), None)
             menus.append(self.bot.send_message.await_args.kwargs['reply_markup'])
-        self.assertEqual(*menus)
+        self.assertTrue(all(menu == menus[0] for menu in menus))
         self.client.prompt.assert_not_awaited()
         self.client.interrupt.assert_not_awaited()
 

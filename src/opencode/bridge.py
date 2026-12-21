@@ -288,6 +288,26 @@ class Bridge:
         text = f"OpenCode 模型：{current.get('providerID', '')}/{current.get('id', '')}\nEffort：{current.get('variant', '默认')}"
         await self.send(thread, text, reply_markup=InlineKeyboardMarkup(rows[:40]))
 
+    async def status(self, thread):
+        sid = thread['session_id']
+        if self.ready.is_set():
+            info = await self.client.session(sid)
+            times = info.get('time') or {}
+            activity = '正在处理' if (times.get('busy') or 0) > (times.get('idle') or 0) else '等待输入'
+            text = f"OpenCode {info['id']}\n状态：{activity}"
+            if self.internal_url:
+                text += f"\n内网：{self.internal_url}"
+            if self.public_url:
+                text += f"\n外网：{self.public_url}"
+        else:
+            text = "OpenCode 事件连接正在恢复；已保存的输入会自动重试。"
+        if thread['chat_id'] > 0:
+            markup = await session_keyboard(self.client, sid)
+        else:
+            from src.liveness import buttons
+            markup = buttons(thread['topic_id'])
+        await self.send(thread, text, reply_markup=markup)
+
     async def handle_update(self, update, context):
         message = update.effective_message
         stopped = (update.api_kwargs or {}).get("stopped_message_generation")
@@ -316,6 +336,13 @@ class Bridge:
                     except BadRequest:
                         pass
                     await self.stop(thread)
+                elif query.data == f"lv:shot:{thread['topic_id']}":
+                    command = '/screen'
+                    try:
+                        await query.answer()
+                    except BadRequest:
+                        pass
+                    await self.status(thread)
                 else:
                     async with self.locks[thread["session_id"]]:
                         await self.callback(thread, query)
@@ -324,9 +351,9 @@ class Bridge:
                 command = text.split(maxsplit=1)[0].split("@")[0] if text.startswith("/") else ""
                 if command in {"/abort", "/stop"} or text == STOP_TEXT:
                     await self.stop(thread)
-                elif command == '/screen' or text == SCREEN_TEXT:
-                    await self.send(thread, '这个项目使用 OpenCode，无 CLI 终端截图；可用 /status 查看会话，点中断或发送 /stop 停止。',
-                                    reply_markup=await session_keyboard(self.client, thread['session_id']))
+                elif command in {'/screen', '/status', '/sessions'} or text == SCREEN_TEXT:
+                    command = '/screen' if text == SCREEN_TEXT else command
+                    await self.status(thread)
                 elif command == "/model" or (message.text and is_model_key(message.text)):
                     command = "/model"
                     await self.models(thread)
@@ -334,18 +361,6 @@ class Bridge:
                     rows = [[InlineKeyboardButton(label, callback_data=f"oc:permissions:{value}")]
                             for label, value in [("只读", "read-only"), ("项目读写，命令需确认", "workspace"), ("全部允许", "full")]]
                     await self.send(thread, "设置 OpenCode 会话权限：", reply_markup=InlineKeyboardMarkup(rows))
-                elif command in {"/status", "/sessions"}:
-                    if not self.ready.is_set():
-                        await self.send(thread, "OpenCode 事件连接正在恢复；已保存的输入会自动重试。")
-                    else:
-                        info = await self.client.session(thread["session_id"])
-                        text = f"OpenCode {info['id']}\n状态：已连接"
-                        if self.internal_url:
-                            text += f"\n内网：{self.internal_url}"
-                        if self.public_url:
-                            text += f"\n外网：{self.public_url}"
-                        await self.send(thread, text, reply_markup=InlineKeyboardMarkup([[
-                            InlineKeyboardButton(STOP_TEXT, callback_data='oc:stop:now')]]))
                 elif command:
                     await self.send(thread, "OpenCode 通道支持 /model、/permissions、/status、/stop（中断）；其他设置可在同一会话的 Web/CLI 操作。",
                                     reply_markup=await session_keyboard(self.client, thread['session_id']))

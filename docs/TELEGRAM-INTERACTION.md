@@ -22,12 +22,14 @@ Passing text round trips alone is not sufficient.
   must not be described as an idle conversation or another competing status.
 - Preserve `/model` buttons, effort/permission selection, reactions, quote replies,
   albums, inbound downloads, and outbound file delivery.
-- In private project Threads, attach the composer keyboard to project replies.
-  The left key shows `model,effort,context(used%)` and opens the same menu as
-  `/model`. The right key interrupts the current Thread. Use `context(—)` when
-  the runtime has no measurement. Existing Threads receive the layout with
-  their next reply from the project. Refresh through normal replies without
-  posting a message just to update the percentage.
+- Private project Threads use one persistent composer keyboard. Its full-width
+  `⚙️ model · effort · context(used%)` key opens `/model`. The lower row has
+  `📸 看终端` on the left and `⏹ 中断` on the right. For OpenCode, `看终端`
+  reads the native session status. Use `context(—)` when usage is unavailable.
+  Attach the keyboard to durable project replies. Private progress cards and
+  alerts carry no keyboard so the Bot API can edit them in place. Group
+  status cards retain inline controls. Menus for explicit decisions stay with
+  their messages.
 - Persist completed output with `sendMessage`; native previews expire after 30s.
 - Stop preview producers before final output, cancellation, errors, and shutdown.
   A slow in-flight draft must finish before the final message can clear it.

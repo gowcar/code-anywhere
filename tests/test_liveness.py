@@ -70,7 +70,7 @@ class MonitorTests(unittest.TestCase):
         self.assertTrue(self.bot.sent[0]["disable_notification"])  # 静默
         self.assertIn("正在处理", self.bot.sent[0]["text"])
         card_buttons = [b.callback_data for b in self.bot.sent[0]["reply_markup"].inline_keyboard[0]]
-        self.assertEqual(card_buttons, ["lv:abort:7", "lv:shot:7"])  # 卡片自带中断按钮
+        self.assertEqual(card_buttons, ["lv:shot:7", "lv:abort:7"])
         liveness.note_activity(7)                                  # 回复出现在卡片后面
         self.at(50, snap(tokens="↓ 4k"))
         self.assertEqual(self.bot.deleted, [])                     # 距上次挪动不足 45 秒，原地更新
@@ -240,7 +240,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertFalse(alerts[0]["disable_notification"])       # 告警要提醒
         buttons = [b.callback_data for b in alerts[0]["reply_markup"].inline_keyboard[0]]
-        self.assertEqual(buttons, ["lv:abort:7", "lv:shot:7"])
+        self.assertEqual(buttons, ["lv:shot:7", "lv:abort:7"])
         self.at(320, snap(tokens="↓ 1k"))
         self.assertEqual(len([m for m in self.bot.sent if "疑似卡住" in m["text"]]), 1)  # 只告警一次
         self.at(330, snap(tokens="↓ 9k"))                          # 有进展了
@@ -293,7 +293,7 @@ class MonitorTests(unittest.TestCase):
 
 
 class PrivateModeTests(unittest.TestCase):
-    """私聊 Thread 模式：唯一一张状态卡、新消息出现后 2 秒内挪回最底部、内容滚动、带按钮；不另发工具消息。"""
+    """私聊 Thread 用输入框键盘，状态卡保持唯一且随回复挪到底部。"""
     def test_single_card_pinned_to_bottom(self):
         bot = FakeBot()
         async def scenario():
@@ -311,12 +311,17 @@ class PrivateModeTests(unittest.TestCase):
                 return handled, first_card, liveness._topics[7].card_id
         handled, first_card, card_now = asyncio.run(scenario())
         self.assertTrue(handled)                                    # 不另发工具消息
-        cards = [m for m in bot.sent if m.get("reply_markup")]
-        self.assertEqual(len(cards), 2)                             # 第一张 + 挪到底部后重发的一张
+        self.assertEqual(len(bot.sent), 2)                         # 第一张 + 挪到底部后重发的一张
         self.assertEqual(bot.deleted, [first_card])                 # 旧卡删掉，始终只有一张
         self.assertNotEqual(card_now, first_card)
-        buttons = [b.callback_data for b in cards[-1]["reply_markup"].inline_keyboard[0]]
-        self.assertEqual(buttons, ["lv:abort:7", "lv:shot:7"])
+        self.assertTrue(all(m['reply_markup'] is None for m in bot.sent + bot.edited))
+
+    def test_private_stall_alert_does_not_repeat_composer_controls(self):
+        bot = FakeBot()
+        with patch.object(liveness, "_monitor", None):
+            mon = liveness.Monitor(bot, 42)
+            asyncio.run(mon.send_alert(liveness.Topic(7, last_progress=1000), 1300))
+        self.assertIsNone(bot.sent[0]['reply_markup'])
 
     def test_live_elapsed_ticks_with_own_clock(self):
         topic = liveness.Topic(7, state="running", turn_started=1000.0)

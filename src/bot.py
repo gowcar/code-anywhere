@@ -352,20 +352,23 @@ async def cmd_new(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def _send_screen(message, cwd: str):
     """把项目终端画成图片发回（保留排版和颜色，手机上可放大看）；失败退回文本。"""
+    tid = message.message_thread_id
+    markup = cli_keyboard(cwd, tid) if message.chat_id > 0 and tid else None
     pane = await _find_pane_for_project(cwd)
     if not pane:
-        await message.reply_text("终端已经关闭")
+        await message.reply_text("终端已经关闭", reply_markup=markup)
         return
     log.info("[screen] topic=%s pane=%s", message.message_thread_id, pane)
     try:
         from src import term_image
         ansi = await backends.command("tmux", "capture-pane", "-e", "-p", "-t", pane)
         png = await asyncio.to_thread(term_image.render, ansi)
-        await message.reply_photo(photo=png, caption=f"{Path(cwd).name} 终端（{datetime.now():%H:%M:%S}）")
+        await message.reply_photo(photo=png, caption=f"{Path(cwd).name} 终端（{datetime.now():%H:%M:%S}）",
+                                  reply_markup=markup)
     except Exception as exc:
         log.warning("[liveness] 终端截图失败，改发文本: %s", exc)
         from src import liveness
-        await message.reply_text(liveness.screen_excerpt(await _capture_pane(pane)), parse_mode="HTML")
+        await message.reply_text(liveness.screen_excerpt(await _capture_pane(pane)), parse_mode="HTML", reply_markup=markup)
 
 
 async def cmd_screen(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1559,7 +1562,7 @@ async def ensure_quick_keyboard(bot, chat_id: int, thread_id: int) -> None:
     if not cwd:
         return
     await bot.send_message(chat_id=chat_id, message_thread_id=thread_id, disable_notification=True,
-                           text="点左侧查看或切换模型，点右侧中断当前回合。",
+                           text="输入框下方可打开模型菜单、看终端或中断当前回合。",
                            reply_markup=cli_keyboard(cwd, thread_id))
     done.add(thread_id)
     KEYBOARD_FILE.write_text(json.dumps(sorted(done)))
