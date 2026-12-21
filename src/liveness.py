@@ -28,7 +28,6 @@ MOVE_EVERY = 45      # 状态卡挪到底部（删旧发新）的最小间隔，
 TOOL_LINES = 4       # 卡片里滚动显示的最近动作条数
 BUDGET = 15          # 状态卡每分钟最多占用的 TG 调用次数；撞上限流会整体暂停，正式回复遇限流会等待重发
 SPINNER = "◐◓◑◒"
-PRIVATE_MOVE_EVERY = 2   # 私聊模式额度宽松：卡片下面一出现新消息，最多 2 秒就挪回最底部
 PRIVATE_CARD_EVERY = 8   # 私聊模式：没有工具动作时卡片的刷新间隔
 STALL = 300          # 运行中无进展超过这么久判为疑似卡住
 TITLE_STABLE = 20    # 状态稳定这么久才改话题名
@@ -189,7 +188,7 @@ class Topic:
 
 
 _topics: dict[int, Topic] = {}
-_activity: dict[int, int] = {}          # 话题里“正式消息”计数：卡片之后出现新消息就挪到底部
+_activity: dict[int, int] = {}          # 群组话题里“正式消息”计数，用于卡片置底
 _last_tool: dict[int, deque] = {}       # 每个话题最近几条工具动作 (描述, 时间)
 _active_tools: dict[int, dict[str, tuple[str, float, int]]] = {}  # tool_use_id → (描述, 开始时间, 本轮步数)
 _tool_count: dict[int, int] = {}         # 这一轮第几步
@@ -223,9 +222,8 @@ def turn_finished(topic_id: int) -> None:
 
 
 def note_activity(topic_id: int) -> None:
-    _activity[topic_id] = _activity.get(topic_id, 0) + 1
-    if _monitor and _monitor.private_mode:  # 私聊模式：卡片下面有了新消息，尽快挪回最底部
-        asyncio.get_event_loop().create_task(_monitor.bump(topic_id))
+    if not _monitor or not _monitor.private_mode:
+        _activity[topic_id] = _activity.get(topic_id, 0) + 1
 
 
 def note_tool(topic_id: int, description: str, tool_id: str) -> None:
@@ -339,10 +337,8 @@ class Monitor:
         self.paused_until = 0.0  # TG 限流时暂停所有状态卡/改名调用，把额度让给正式回复
         self._flush: dict[int, asyncio.Task] = {}
         self._calls: deque = deque()
-        # 私聊 Thread 模式（chat_id 为用户 ID）额度约为群组 3 倍：同样一张状态卡，但更快挪回最底部、更勤刷新。
-        # （试过草稿气泡与“消散汇总”，用户最终选定状态卡：唯一一张、在最底部、内容滚动、带按钮，2026-10-22）
+        # 私聊 Thread 在原消息上刷新，避免挪动状态卡产生新的未读消息。
         self.private_mode = int(chat_id) > 0
-        self.move_every = PRIVATE_MOVE_EVERY if self.private_mode else MOVE_EVERY
         self.card_every = PRIVATE_CARD_EVERY if self.private_mode else CARD_EVERY
         _monitor = self
 
@@ -514,21 +510,15 @@ class Monitor:
             finally:
                 topic.card_updating = False
 
-    async def bump(self, topic_id: int):
-        """卡片下面出现了新消息：稍等片刻（让同一批消息发完）就把卡片挪回最底部。"""
-        await asyncio.sleep(self.move_every)
-        topic = _topics.get(topic_id)
-        if topic and topic.card_id and topic.state != "idle":
-            await self.update_card(topic, time.time(), force=True)  # 卡片已存在，不受“满 15 秒才出卡”限制
-
     async def _update_card(self, topic: Topic, now: float, force: bool):
         if not topic.turn_started or (not force and now - topic.turn_started < CARD_AFTER):
             return
         if topic.state == "idle" or self._paused():
             return
-        # 后面有了新消息、且距上次挪动够久：挪到底部，不受编辑间隔限制
-        move = (topic.card_id is not None and _activity.get(topic.topic_id, 0) != topic.card_activity
-                and now - topic.card_posted >= self.move_every)
+        # 群组的新消息可以触发卡片置底，私聊保留原消息 ID。
+        move = (not self.private_mode and topic.card_id is not None
+                and _activity.get(topic.topic_id, 0) != topic.card_activity
+                and now - topic.card_posted >= MOVE_EVERY)
         if not force and not move and topic.card_id and now - topic.card_updated < max(self.card_every, self._min_gap()) \
                 and topic.state == "running":
             return

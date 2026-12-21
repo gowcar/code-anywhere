@@ -22,6 +22,8 @@ Passing text round trips alone is not sufficient.
 - The card has one main state plus elapsed time/usage. Add an activity line only
   for an actual tool/terminal action or an actionable warning; absence of tools
   must not be described as an idle conversation or another competing status.
+  Private CLI cards are edited in place as replies arrive, preserving the
+  original message ID and avoiding extra unread messages from card movement.
 - Preserve `/model` buttons, effort/permission selection, reactions, quote replies,
   albums, inbound downloads, and outbound file delivery.
 - Private project Threads use one persistent composer keyboard row. It has

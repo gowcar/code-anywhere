@@ -207,7 +207,7 @@ class MonitorTests(unittest.TestCase):
 
         async def scenario():
             bot = BlockingSendBot()
-            mon = liveness.Monitor(bot, 42)
+            mon = liveness.Monitor(bot, -100)
             topic = liveness._topics.setdefault(7, liveness.Topic(7))
             topic.turn_started, topic.state = 1000.0, "running"
             topic.card_id, topic.card_posted, topic.card_activity = 55, 1000.0, 0
@@ -293,27 +293,29 @@ class MonitorTests(unittest.TestCase):
 
 
 class PrivateModeTests(unittest.TestCase):
-    """私聊 Thread 用输入框键盘，状态卡保持唯一且随回复挪到底部。"""
-    def test_single_card_pinned_to_bottom(self):
+    """私聊 Thread 用输入框键盘，状态卡保持同一条消息。"""
+    def test_private_card_updates_in_place_after_project_replies(self):
         bot = FakeBot()
         async def scenario():
-            with patch.dict(liveness._topics, {}, clear=True), patch.dict(liveness._last_tool, {}, clear=True), \
+            with tempfile.TemporaryDirectory() as directory, \
+                 patch.dict(liveness._topics, {}, clear=True), patch.dict(liveness._last_tool, {}, clear=True), \
                  patch.dict(liveness._active_tools, {}, clear=True), patch.dict(liveness._tool_count, {}, clear=True), \
                  patch.dict(liveness._activity, {}, clear=True), patch.object(liveness, "_monitor", None), \
-                 patch.object(liveness, "CARDS_FILE", Path(tempfile.mkdtemp()) / "cards.json"), \
-                 patch.object(liveness, "PRIVATE_MOVE_EVERY", 0.01):
+                 patch.object(liveness, "CARDS_FILE", Path(directory) / "cards.json"):
                 mon = liveness.Monitor(bot, 42)                    # 正数 = 私聊
                 handled = await liveness.on_tool(7, "⚡ <code>ls</code>")
-                await liveness.on_tool(7, "⚡ <code>git status</code>")
-                first_card = liveness._topics[7].card_id
-                liveness.note_activity(7)                          # 卡片下面出现了一条正式回复
-                await asyncio.sleep(0.1)
-                return handled, first_card, liveness._topics[7].card_id
+                topic = liveness._topics[7]
+                first_card = topic.card_id
+                for seconds in (10, 50, 100):
+                    liveness.note_activity(7)
+                    await mon.update_card(topic, topic.turn_started + seconds, force=True)
+                return handled, first_card, topic.card_id
         handled, first_card, card_now = asyncio.run(scenario())
         self.assertTrue(handled)                                    # 不另发工具消息
-        self.assertEqual(len(bot.sent), 2)                         # 第一张 + 挪到底部后重发的一张
-        self.assertEqual(bot.deleted, [first_card])                 # 旧卡删掉，始终只有一张
-        self.assertNotEqual(card_now, first_card)
+        self.assertEqual(len(bot.sent), 1)
+        self.assertEqual(bot.deleted, [])
+        self.assertEqual(card_now, first_card)
+        self.assertEqual([m['message_id'] for m in bot.edited], [first_card] * 3)
         self.assertTrue(all(m['reply_markup'] is None for m in bot.sent + bot.edited))
 
     def test_private_stall_alert_does_not_repeat_composer_controls(self):
