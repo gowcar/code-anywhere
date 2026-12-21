@@ -15,7 +15,7 @@ from telegram.error import BadRequest
 
 from src import renderer
 from src.image_delivery import send_linked_attachments
-from src.telegram_ui import PrivateDrafts, SCREEN_TEXT, STOP_TEXT, is_model_key
+from src.telegram_ui import PENDING_TEXT, PrivateDrafts, SCREEN_TEXT, STOP_TEXT, is_model_key
 
 from .client import OpenCodeClient, OpenCodeError
 from .store import Store, input_id
@@ -204,6 +204,8 @@ class Bridge:
         async with self.locks[sid]:
             if kind == "session.execution.started":
                 self.drafts.begin(self.bot, thread["chat_id"], tid)
+            elif kind == "session.step.started":
+                self.drafts.set_pending_text(tid, PENDING_TEXT)
             elif kind == "session.text.started":
                 self.drafts.begin(self.bot, thread["chat_id"], tid)
                 self.drafts.replace(tid, "")
@@ -237,8 +239,11 @@ class Bridge:
                         message_id = event["id"].replace("evt_", "msg_", 1)
                         await self.terminal_notice(thread, message_id, "interrupted" if kind.endswith("interrupted") else "failed")
             elif kind == "session.tool.called":
-                await renderer.send_ephemeral(self.bot, thread["chat_id"], "⚙️ OpenCode 正在调用工具",
-                                               message_thread_id=tid)
+                if thread["chat_id"] > 0:
+                    self.drafts.set_pending_text(tid, "⚙️ OpenCode 正在调用工具")
+                else:
+                    await renderer.send_ephemeral(self.bot, thread["chat_id"], "⚙️ OpenCode 正在调用工具",
+                                                   message_thread_id=tid)
 
     async def terminal_notice(self, thread, message_id, outcome):
         if outcome == "succeeded":

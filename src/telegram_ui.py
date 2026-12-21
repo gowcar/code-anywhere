@@ -58,6 +58,7 @@ class Draft:
     topic_id: int
     draft_id: int
     text: str = ""
+    pending_text: str = PENDING_TEXT
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task | None = None
 
@@ -91,6 +92,14 @@ class PrivateDrafts:
             draft.text = preview_tail(text)
             draft.changed.set()
 
+    def set_pending_text(self, topic_id: int, text: str) -> None:
+        """Update the activity label independently of streaming reply text."""
+        draft = self.turns.get(topic_id)
+        if draft and draft.pending_text != text:
+            draft.pending_text = text
+            if not draft.text.strip():
+                draft.changed.set()
+
     def stop(self, topic_id: int) -> asyncio.Task | None:
         draft = self.turns.pop(topic_id, None)
         if draft and draft.task:
@@ -123,7 +132,7 @@ class PrivateDrafts:
                     await draft.bot.send_message_draft(
                         chat_id=draft.chat_id, message_thread_id=draft.topic_id,
                         draft_id=draft.draft_id,
-                        text=draft.text if draft.text.strip() else PENDING_TEXT,
+                        text=draft.text if draft.text.strip() else draft.pending_text,
                         api_kwargs={"can_stop": True, "keep_on_stop": False},
                     )
                 except BadRequest:

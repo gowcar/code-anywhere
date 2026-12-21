@@ -51,6 +51,27 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(7, self.bridge.drafts.turns)
         self.assertEqual(self.bridge.buffers, {})
 
+    async def test_private_tool_progress_reuses_draft_without_creating_messages(self):
+        await self.event('session.execution.started')
+        draft = self.bridge.drafts.turns[7]
+        for _ in range(12):
+            await self.event('session.tool.called')
+        self.bot.send_message.assert_not_awaited()
+        self.assertIs(self.bridge.drafts.turns[7], draft)
+        self.assertEqual(draft.pending_text, '⚙️ OpenCode 正在调用工具')
+        self.assertEqual(draft.text, '')
+
+        await self.event('session.step.started')
+        self.assertEqual(draft.pending_text, '⏳ 正在处理…')
+        await self.event('session.text.delta', assistantMessageID='msg_tool_reply', ordinal=0, delta='公开正文')
+        await self.event('session.tool.called')
+        self.assertEqual(draft.text, '公开正文')
+        self.bot.send_message.assert_not_awaited()
+        await self.event('session.execution.succeeded')
+        self.assertNotIn(7, self.bridge.drafts.turns)
+        await self.event('session.tool.called')
+        self.assertNotIn(7, self.bridge.drafts.turns)
+
     async def test_foreign_session_cannot_reach_bound_topic(self):
         await self.bridge.event({"type": "session.text.delta", "data": {"sessionID": "ses_other", "delta": "secret"}})
         self.bot.send_message.assert_not_awaited()

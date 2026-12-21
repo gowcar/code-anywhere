@@ -74,6 +74,19 @@ class PrivateDraftTests(unittest.IsolatedAsyncioTestCase):
         await self.until_calls(3)
         self.assertEqual(self.bot.send_message_draft.call_args.kwargs["text"], "实际回复")
 
+    async def test_pending_activity_uses_same_draft_and_yields_to_reply_text(self):
+        self.presenter.begin(self.bot, 42, 7)
+        await self.until_calls(1)
+        draft_id = self.bot.send_message_draft.await_args.kwargs['draft_id']
+        self.presenter.set_pending_text(7, '工具运行中')
+        await self.until_calls(2)
+        self.assertEqual(self.bot.send_message_draft.await_args.kwargs['text'], '工具运行中')
+        self.presenter.append(7, '公开正文')
+        self.presenter.set_pending_text(7, '另一个工具运行中')
+        await self.until_calls(3)
+        final = self.bot.send_message_draft.await_args.kwargs
+        self.assertEqual((final['draft_id'], final['text']), (draft_id, '公开正文'))
+
     async def test_group_chats_keep_existing_card_fallback(self):
         self.assertFalse(self.presenter.begin(self.bot, -100, 7))
         self.bot.send_message_draft.assert_not_awaited()

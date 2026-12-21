@@ -7,6 +7,8 @@ Passing text round trips alone is not sufficient.
   display an explicit “⏳ 正在处理…” label: empty text renders as a small blank
   bubble on some Telegram clients. Keep previews alive; enable `can_stop`.
 - Show public progress and tool activity, never internal model reasoning.
+  In private OpenCode Threads, reuse the pending draft label for tool activity.
+  Public reply text takes precedence and tool events create no chat messages.
 - Present one status at a time. A short pending draft is replaced by the liveness
   card once available; do not keep both pending indicators alive. Real response
   deltas remain separate content, not a second status indicator.
