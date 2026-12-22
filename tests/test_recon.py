@@ -1,5 +1,8 @@
 """recon project-root resolution and SessionStart context tests."""
 
+import contextlib
+import io
+import json
 import subprocess
 import tempfile
 import unittest
@@ -91,6 +94,81 @@ class ReconRootTests(unittest.TestCase):
         ctx=recon.build_session_context(str(self.root))
         self.assertIn('完成节点改造', ctx)
         self.assertIn('项目记忆暂不可读', ctx)
+
+    def test_byte_threshold_catches_one_long_line_and_exact_boundaries(self):
+        self.assertEqual(recon._file_health("x" * 8191, progress=True)["status"], "ok")
+        self.assertEqual(recon._file_health("x" * 8192, progress=True)["status"], "review")
+        health = recon._file_health("节" * 6000, progress=True)
+        self.assertEqual(health, {"lines": 1, "bytes": 18000, "status": "priority"})
+        self.assertEqual(recon._file_health("x\n" * 120, progress=True)["status"], "review")
+        self.assertEqual(recon._file_health("x\n" * 250, progress=True)["status"], "priority")
+
+    def test_warning_survives_large_context_with_memory_and_curated_index(self):
+        recon.ensure_skeleton(str(self.root))
+        (self.root / "recon/PROGRESS.md").write_text("## 📍 当前位置\n" + "当前任务\n" * 300)
+        wiki = self.root / "recon/wiki"
+        (wiki / "README.md").write_text("# 索引\n[主文档](topic.md)\n")
+        (wiki / "topic.md").write_text("# 主题\n")
+        store = MemoryStore(self.root)
+        entry = store.add(title="验收", kind="constraint", trigger="任务", action="保留待验证事项。",
+                          verification="验收", evidence=["用户决定"], state="active")
+        ctx = recon.build_session_context(str(self.root))
+        self.assertIn("优先收敛", ctx)
+        self.assertLess(ctx.index("优先收敛"), ctx.index("📍 当前位置"))
+        self.assertIn(entry["id"], ctx)
+        self.assertIn("README.md", ctx)
+        self.assertIn("当前任务", ctx)
+        self.assertLessEqual(len(ctx.encode()), recon.SESSION_CTX_MAX_BYTES)
+
+    def test_audit_is_read_only_and_skips_private_backups_and_external_links(self):
+        recon.ensure_skeleton(str(self.root))
+        base = self.root / "recon"
+        outside = Path(self.tmp.name) / "external.md"
+        outside.write_text("私有正文" * 10000)
+        (base / "wiki/external.md").symlink_to(outside)
+        (base / "decisions/2026-12.md").write_text("historical\n" * 400)
+        private = base / "private-backups"
+        private.mkdir()
+        (private / "raw.md").write_text("raw\n" * 500)
+        before = {str(p): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        report = recon.audit_project(str(self.child))
+        self.assertTrue(report["needs_maintenance"])
+        paths = [item["path"] for item in report["files"]]
+        self.assertIn("recon/decisions/2026-12.md", paths)
+        self.assertNotIn("recon/wiki/external.md", paths)
+        self.assertFalse(any("private-backups" in p for p in paths))
+        self.assertNotIn("私有正文", json.dumps(report, ensure_ascii=False))
+        self.assertEqual(before, {str(p): p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(recon.main(["check", str(self.root), "--json"]), 1)
+        self.assertTrue(json.loads(output.getvalue())["needs_maintenance"])
+        (base / "decisions/2026-12.md").write_text("small\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(recon.main(["check", str(self.root)]), 0)
+            self.assertEqual(recon.main(["check", str(outside)]), 2)
+
+    def test_audit_skips_symlinked_knowledge_directory_and_reports_missing_progress(self):
+        base = self.root / "recon"
+        base.mkdir()
+        (base / "PROGRESS.md").write_text("short\n")
+        external = Path(self.tmp.name) / "kb"
+        external.mkdir()
+        (external / "secret.md").write_text("secret\n" * 500)
+        (base / "wiki").symlink_to(external, target_is_directory=True)
+        self.assertEqual(len(recon.audit_project(str(self.root))["files"]), 1)
+        (base / "PROGRESS.md").unlink()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(recon.main(["check", str(self.root), "--json"]), 2)
+
+    def test_skeleton_does_not_replace_existing_project_knowledge_or_rules(self):
+        recon.ensure_skeleton(str(self.root))
+        paths = [self.root / "CLAUDE.md", self.root / "recon/PROGRESS.md",
+                 self.root / "recon/wiki/README.md", self.root / "recon/decisions/archive.md"]
+        for path in paths:
+            path.write_text("用户已有内容\n")
+        self.assertFalse(recon.ensure_skeleton(str(self.root)))
+        for path in paths:
+            self.assertEqual(path.read_text(), "用户已有内容\n")
 
 
 if __name__ == "__main__":
