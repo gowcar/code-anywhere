@@ -18,7 +18,9 @@ on the policy documented in [the lifecycle guide](../../docs/EXTERNAL-BRAIN-LIFE
   2,048 bytes. A curated knowledge index takes precedence over arbitrary titles.
 - Auditing does not rewrite files, traverse private backups or follow knowledge
   symlinks. Semantic consolidation remains the agent's responsibility.
-- Knowledge-base access and publishing permissions remain separately scoped.
+- Reuse the existing knowledge base for cross-project knowledge; do not build a
+  parallel collection in project wiki pages. Keep only project-specific knowledge
+  and necessary references locally. Existing access and publishing scopes apply.
 
 Validation: `python3 -m unittest tests.test_recon tests.test_provision
 tests.test_project_memory` passed all 35 tests. Coverage includes byte and line
