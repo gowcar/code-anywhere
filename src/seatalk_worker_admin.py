@@ -85,6 +85,33 @@ def _account_label(worker: dict) -> str:
     return "邮箱未记录" if worker.get("accountId") else "未绑定账号"
 
 
+def _conversation_name(item: dict) -> str:
+    kind = {"group": "群聊", "buddy": "单聊", "notice": "通知"}.get(item.get("type"), "会话")
+    value = item.get("displayName")
+    name = value.strip() if isinstance(value, str) else ""
+    if not name or len(name) > 160 or name.isdecimal() or any(ord(char) < 32 or ord(char) == 127 for char in name):
+        name = "未命名" + kind
+    return name
+
+
+def _conversation_label(item: dict) -> str:
+    typ, cid = item.get("type", ""), str(item.get("id", ""))
+    kind = {"group": "群聊", "buddy": "单聊", "notice": "通知"}.get(typ, "会话")
+    name = _conversation_name(item)
+    return f"{name} · {kind} ID {cid}"
+
+
+def _conversation_button(item: dict) -> str:
+    label = _conversation_label(item)
+    if len(label) <= 60:
+        return label
+    typ, cid = item.get("type", ""), str(item.get("id", ""))
+    kind = {"group": "群聊", "buddy": "单聊", "notice": "通知"}.get(typ, "会话")
+    short_id = cid if len(cid) <= 24 else cid[:8] + "…" + cid[-8:]
+    suffix = f" · {kind} ID {short_id}"
+    return _conversation_name(item)[:60 - len(suffix)] + suffix
+
+
 async def _list(page: int):
     data = await _get("/_internal/admin/workers")
     workers = data.get("workers", [])
@@ -147,8 +174,8 @@ async def _sessions(wid: str, page: int):
     for item in data.get("conversations", []):
         typ, cid = item.get("type", ""), str(item.get("id", ""))
         coverage = "快照外" if not item.get("inSnapshot", True) else "快照内"
-        lines.append(f"• {typ}:{cid} · {coverage} · {item.get('messageCount', 0)} 条 · 最近 {_time(item.get('latestAt'))}")
-        rows.append([_button(f"{typ}:{cid}"[:60], ("conversation", wid, typ, cid, page))])
+        lines.append(f"• {_conversation_label(item)} · {coverage} · {item.get('messageCount', 0)} 条 · 最近 {_time(item.get('latestAt'))}")
+        rows.append([_button(_conversation_button(item), ("conversation", wid, typ, cid, page))])
     nav = []
     if page:
         nav.append(_button("上一页", ("sessions", wid, page - 1)))
@@ -167,7 +194,7 @@ async def _conversation(wid: str, typ: str, cid: str, page: int):
     history = data.get("history") or {}
     group = data.get("groupSync") or {}
     worker = data.get("worker") or {}
-    lines = [f"ADS 会话 {typ}:{cid}", f"账号：{_account_label(worker)} · ID {worker.get('accountId') or '未绑定'} · Worker {wid}",
+    lines = [f"ADS 会话 {_conversation_label(data)}", f"账号：{_account_label(worker)} · ID {worker.get('accountId') or '未绑定'} · Worker {wid}",
              f"当前快照：{'包含' if data.get('inSnapshot') else '未包含'} · {_time(data.get('snapshotAt'))}",
              f"已存消息：{data.get('messages', 0)} · 最近 {_time(data.get('latestMessageAt'))}",
              f"历史覆盖：{('完整' if history.get('complete') else '未证实完整') if history else '未知'} · {_time(history.get('updatedAt'))}",

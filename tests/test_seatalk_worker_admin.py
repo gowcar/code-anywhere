@@ -96,7 +96,8 @@ class SeatalkWorkerAdminTests(unittest.TestCase):
                 return {"workers": [worker], "queriedAt": 1700000000000}
             if path.endswith("/conversations?page=0"):
                 return {"worker": worker, "available": True, "total": 1, "phase": "reported-finished",
-                        "observedAt": 1700000000000, "conversations": [{"type": "group", "id": "44", "latestAt": 1700000000000}]}
+                        "observedAt": 1700000000000, "conversations": [{"type": "group", "id": "44",
+                            "displayName": "Project Room", "latestAt": 1700000000000}]}
             raise AssertionError(path)
         with patch.object(admin.config, "CHAT_ID", 42), \
              patch.object(admin.config, "ALLOWED_USERS", {7}), \
@@ -112,13 +113,30 @@ class SeatalkWorkerAdminTests(unittest.TestCase):
             buttons = upd.effective_message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
             self.assertEqual(buttons[0][0].text, "owner@example.test")
             self.assertNotIn("PRIVATE MESSAGE BODY", text)
-            details, _ = asyncio.run(admin._sessions("worker-1", 0))
+            details, markup = asyncio.run(admin._sessions("worker-1", 0))
             self.assertIn("owner@example.test", details)
-            self.assertIn("group:44", details)
+            self.assertIn("Project Room · 群聊 ID 44", details)
+            self.assertIn("Project Room", markup.inline_keyboard[0][0].text)
             query = SimpleNamespace(data="sw:missing", from_user=SimpleNamespace(id=7),
                                     message=upd.effective_message, answer=AsyncMock())
             asyncio.run(admin.handle_callback(SimpleNamespace(callback_query=query)))
             query.answer.assert_awaited_once()
+
+    def test_conversation_name_in_detail_and_safe_fallback(self):
+        worker = {"id": "worker-1", "accountId": "123", "accountEmail": "owner@example.test"}
+        async def read(_path):
+            return {"worker": worker, "type": "group", "id": "44", "displayName": "Project Room",
+                    "messages": 0, "inSnapshot": False}
+        with patch.object(admin, "_get", read):
+            details, _ = asyncio.run(admin._conversation("worker-1", "group", "44", 0))
+        self.assertIn("ADS 会话 Project Room · 群聊 ID 44", details)
+        self.assertEqual(admin._conversation_label({"type": "group", "id": "44", "displayName": "44"}),
+                         "未命名群聊 · 群聊 ID 44")
+        self.assertEqual(admin._conversation_label({"type": "group", "id": "44", "displayName": "bad\nname"}),
+                         "未命名群聊 · 群聊 ID 44")
+        button = admin._conversation_button({"type": "group", "id": "44", "displayName": "Long name " * 15})
+        self.assertLessEqual(len(button), 60)
+        self.assertTrue(button.endswith("群聊 ID 44"))
 
 
 if __name__ == "__main__":
