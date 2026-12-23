@@ -78,6 +78,13 @@ def _time(value) -> str:
     return datetime.fromtimestamp(value / 1000, timezone(timedelta(hours=8))).strftime("%m-%d %H:%M:%S SGT")
 
 
+def _account_label(worker: dict) -> str:
+    email = worker.get("accountEmail")
+    if isinstance(email, str) and len(email) <= 254 and re.fullmatch(r"[^\s@]+@[^\s@]+", email):
+        return email
+    return "邮箱未记录" if worker.get("accountId") else "未绑定账号"
+
+
 async def _list(page: int):
     data = await _get("/_internal/admin/workers")
     workers = data.get("workers", [])
@@ -90,8 +97,10 @@ async def _list(page: int):
     for worker in selected:
         wid = worker.get("id", "")
         scope = "本实例" if worker.get("local", True) else "其他实例"
-        lines.append(f"• {wid} · {worker.get('phase') or '未知'} · 账号 {worker.get('accountId') or '未绑定'} · {scope}")
-        rows.append([_button(wid, ("worker", wid))])
+        account = _account_label(worker)
+        lines.append(f"• {account} · 账号 ID {worker.get('accountId') or '未绑定'} · {worker.get('phase') or '未知'} · {scope}")
+        title = account if account not in {"邮箱未记录", "未绑定账号"} else f"账号 {worker.get('accountId') or '未绑定'}"
+        rows.append([_button(title[:60], ("worker", wid))])
     if not selected:
         lines.append("暂无注册 Worker")
     nav = []
@@ -114,7 +123,7 @@ async def _worker(wid: str):
     connection = data.get("connection") or {}
     connection_text = ("其他实例持有，未直接核实" if connection.get("state") == "not-local"
                        else f"{connection.get('state') or '未知'} / {connection.get('phase') or '未知'}")
-    lines = [f"Worker {worker.get('id')}", f"账号：{worker.get('accountId') or '未绑定'}",
+    lines = [f"账号：{_account_label(worker)} · ID {worker.get('accountId') or '未绑定'}", f"Worker：{worker.get('id')}",
              f"注册状态：{worker.get('phase') or '未知'}", f"上游连接：{connection_text}",
              f"ADS 切流门禁：{ads.get('state') or '无账号'}", f"快照会话：{snapshot.get('conversations', '未知')} · 观测 {_time(snapshot.get('observedAt'))}",
              f"同步更新：{_time((ads.get('sync') or {}).get('updatedAt'))}",
@@ -129,7 +138,8 @@ async def _sessions(wid: str, page: int):
     from urllib.parse import quote
     data = await _get("/_internal/admin/workers/" + quote(wid, safe="") + f"/conversations?page={page}")
     worker = data.get("worker") or {}
-    lines = [f"{wid} · ADS 会话 {data.get('total', 0)} · 第 {page + 1} 页",
+    lines = [f"{_account_label(worker)} · ADS 会话 {data.get('total', 0)} · 第 {page + 1} 页",
+             f"账号 ID {worker.get('accountId') or '未绑定'} · Worker {wid}",
              f"快照：{data.get('phase') or '未知'} · {_time(data.get('observedAt'))}"]
     rows = []
     if not data.get("available"):
@@ -156,7 +166,8 @@ async def _conversation(wid: str, typ: str, cid: str, page: int):
     data = await _get(path)
     history = data.get("history") or {}
     group = data.get("groupSync") or {}
-    lines = [f"ADS 会话 {typ}:{cid}", f"Worker：{wid} · 账号：{(data.get('worker') or {}).get('accountId')}",
+    worker = data.get("worker") or {}
+    lines = [f"ADS 会话 {typ}:{cid}", f"账号：{_account_label(worker)} · ID {worker.get('accountId') or '未绑定'} · Worker {wid}",
              f"当前快照：{'包含' if data.get('inSnapshot') else '未包含'} · {_time(data.get('snapshotAt'))}",
              f"已存消息：{data.get('messages', 0)} · 最近 {_time(data.get('latestMessageAt'))}",
              f"历史覆盖：{('完整' if history.get('complete') else '未证实完整') if history else '未知'} · {_time(history.get('updatedAt'))}",

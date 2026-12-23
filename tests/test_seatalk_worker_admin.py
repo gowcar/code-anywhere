@@ -89,7 +89,8 @@ class SeatalkWorkerAdminTests(unittest.TestCase):
         self.assertIn("ADS 切流门禁", text)
 
     def test_list_and_callback_show_metadata_only(self):
-        worker = {"id": "worker-1", "phase": "current", "accountId": "123"}
+        worker = {"id": "worker-1", "phase": "current", "accountId": "123",
+                  "accountEmail": "owner@example.test"}
         async def read(path):
             if path == "/_internal/admin/workers":
                 return {"workers": [worker], "queriedAt": 1700000000000}
@@ -105,9 +106,14 @@ class SeatalkWorkerAdminTests(unittest.TestCase):
             upd = message()
             asyncio.run(admin.cmd_workers(upd, None))
             text = upd.effective_message.reply_text.await_args.args[0]
-            self.assertIn("worker-1", text)
+            self.assertIn("owner@example.test", text)
+            self.assertIn("账号 ID 123", text)
+            self.assertNotIn("worker-1", text)
+            buttons = upd.effective_message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
+            self.assertEqual(buttons[0][0].text, "owner@example.test")
             self.assertNotIn("PRIVATE MESSAGE BODY", text)
             details, _ = asyncio.run(admin._sessions("worker-1", 0))
+            self.assertIn("owner@example.test", details)
             self.assertIn("group:44", details)
             query = SimpleNamespace(data="sw:missing", from_user=SimpleNamespace(id=7),
                                     message=upd.effective_message, answer=AsyncMock())
