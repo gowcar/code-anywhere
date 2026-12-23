@@ -5,12 +5,15 @@ from unittest.mock import AsyncMock, patch
 
 from src import browser_pool as pool
 
+RESET_PAGES = pool._reset_pages
+
 
 class BrowserPoolTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         pool._leases.clear()
         pool._help.clear()
         self.patches = [patch.object(pool, "start_slot", AsyncMock()),
+                        patch.object(pool, "_reset_pages", AsyncMock()),
                         patch.object(pool, "_version", AsyncMock(return_value=None)),
                         patch.object(pool, "export_identity", AsyncMock()),
                         patch.object(pool, "_owner", AsyncMock(side_effect=lambda c: {"project": f"p{c}", "session_id": f"claude:%1:{c.replace('-', ':')}"})),
@@ -22,8 +25,10 @@ class BrowserPoolTests(unittest.IsolatedAsyncioTestCase):
     async def test_each_client_gets_its_own_slot_and_third_waits(self):
         a = await pool.acquire("1-1")
         self.assertEqual(await pool.acquire("1-1"), a)   # 同一会话重连沿用原槽位
+        pool._reset_pages.assert_awaited_once_with(a)
         b = await pool.acquire("2-2")
         self.assertNotEqual(a, b)
+        self.assertEqual(pool._reset_pages.await_count, 2)
         with self.assertRaisesRegex(RuntimeError, "都在使用中"):
             await pool.acquire("3-3")
 
@@ -33,6 +38,50 @@ class BrowserPoolTests(unittest.IsolatedAsyncioTestCase):
         await pool._leases[slot]["release_task"]
         self.assertNotIn(slot, pool._leases)
         pool.export_identity.assert_awaited_with(slot)
+
+    async def test_old_pages_are_exported_before_next_lease(self):
+        exporting, finish = asyncio.Event(), asyncio.Event()
+
+        async def slow_export(slot):
+            exporting.set()
+            await finish.wait()
+
+        with patch.object(pool, "SLOTS", 1):
+            pool.export_identity.side_effect = slow_export
+            slot = await pool.acquire("1-1")
+            pool._schedule_release(slot, "1-1")
+            task = pool._leases[slot]["release_task"]
+            await asyncio.wait_for(exporting.wait(), 1)
+            with self.assertRaisesRegex(RuntimeError, "都在使用中"):
+                await pool.acquire("2-2")
+            finish.set()
+            await task
+            self.assertEqual(await pool.acquire("2-2"), slot)
+
+    async def test_reset_pages_keeps_one_fresh_blank_tab(self):
+        class Session:
+            def __init__(self, ws):
+                self.calls = []
+
+            async def send(self, method, params=None):
+                self.calls.append((method, params))
+                if method == "Target.getTargets":
+                    return {"targetInfos": [{"targetId": "old", "type": "page"},
+                                            {"targetId": "ui", "type": "browser_ui"}]}
+                if method == "Target.createTarget":
+                    return {"targetId": "fresh"}
+                return {"success": True}
+
+        ws, http = AsyncMock(), AsyncMock()
+        cdp = Session(ws)
+        with patch.object(pool, "_browser", AsyncMock(return_value=(http, ws))), \
+             patch.object(pool, "_Session", return_value=cdp):
+            await RESET_PAGES(1)
+        self.assertEqual(cdp.calls, [("Target.getTargets", None),
+                                     ("Target.createTarget", {"url": "about:blank"}),
+                                     ("Target.closeTarget", {"targetId": "old"})])
+        ws.close.assert_awaited_once()
+        http.close.assert_awaited_once()
 
     async def test_lease_kept_while_user_is_operating(self):
         slot = await pool.acquire("1-1")
@@ -184,6 +233,12 @@ class BrowserPoolTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(pool, "RELAY_HOST", ""), patch.object(pool, "RELAY_PUBLIC_URL", ""), \
              patch.object(pool, "_cloudflared", return_value=None), patch.object(pool, "_which", return_value=None):
             self.assertIsNone(pool.view_mode())
+
+    def test_public_websockify_uses_current_python(self):
+        with patch("importlib.util.find_spec", return_value=object()), \
+             patch.object(pool, "_websockify", return_value="/obsolete/websockify"):
+            self.assertEqual(pool._public_websockify_cmd(),
+                             (pool.sys.executable, "-m", "websockify"))
 
     async def test_cloudflare_waits_for_registered_connection(self):
         def proc_with(lines):

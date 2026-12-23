@@ -272,6 +272,26 @@ async def _cdp(slot: int, method: str, params: dict | None = None):
         await http.close()
 
 
+async def _reset_pages(slot: int) -> None:
+    """新租户接手槽位时清掉旧标签，避免卡死的页面拖住 Playwright 初始化。"""
+    conn = await _browser(slot)
+    if not conn:
+        raise RuntimeError(f"浏览器槽位 {slot} 的 CDP 不可用")
+    http, ws = conn
+    try:
+        cdp = _Session(ws)
+        targets = (await cdp.send("Target.getTargets")).get("targetInfos", [])
+        pages = [target["targetId"] for target in targets if target.get("type") == "page"]
+        # 先开一个新空白页，关闭旧页时浏览器始终保留窗口。
+        fresh = (await cdp.send("Target.createTarget", {"url": "about:blank"}))["targetId"]
+        for target in pages:
+            await cdp.send("Target.closeTarget", {"targetId": target})
+        log.info("[browser] 槽位 %s 清理 %s 个旧标签，保留空白页 %s", slot, len(pages), fresh)
+    finally:
+        await ws.close()
+        await http.close()
+
+
 def _load(path: Path, default):
     try:
         return json.loads(path.read_text())
@@ -396,6 +416,7 @@ async def _owner(client: str) -> dict:
 async def acquire(client: str) -> int:
     async with _lock:
         slot = lease_of(client)
+        new_lease = slot is None
         if slot is None:
             free = [s for s in range(1, SLOTS + 1) if s not in _leases]
             if not free:
@@ -415,6 +436,8 @@ async def acquire(client: str) -> int:
             lease["release_task"] = None
     try:
         await start_slot(slot)
+        if new_lease:
+            await _reset_pages(slot)
     except Exception:
         async with _lock:
             if _leases.get(slot, {}).get("client") == client and not _leases[slot]["conns"]:
@@ -432,12 +455,19 @@ async def _release_later(slot: int, client: str) -> None:
             return
         if any(h["slot"] == slot and h["status"] == "waiting" for h in _help.values()):
             return  # 人还在操作，等接管结束再还
-        _leases.pop(slot, None)
-    _last_used[slot] = time.time()
     try:
         await export_identity(slot)
     except Exception:
         log.warning("[browser] 槽位 %s 导出登录身份失败", slot, exc_info=True)
+    # 导出完成后才放出槽位，避免新租户清理旧标签时抢先关闭身份所在页面。
+    async with _lock:
+        lease = _leases.get(slot)
+        if not lease or lease["client"] != client or lease["conns"]:
+            return
+        if any(h["slot"] == slot and h["status"] == "waiting" for h in _help.values()):
+            return
+        _leases.pop(slot, None)
+        _last_used[slot] = time.time()
     log.info("[browser] 槽位 %s 已归还（%s）", slot, client)
 
 
@@ -675,7 +705,7 @@ def view_mode() -> str | None:
         return "relay"
     if RELAY_PUBLIC_URL and RELAY_LISTEN and RELAY_WEBSOCKIFY:
         return "direct"
-    if _websockify() and _novnc_web() and (_cloudflared() or _which("ssh")):
+    if _public_websockify_cmd() and _novnc_web() and (_cloudflared() or _which("ssh")):
         return "public"
     return None
 
@@ -687,6 +717,15 @@ def _cloudflared() -> str | None:
 def _websockify() -> str | None:
     from src.config import PROJECT_ROOT
     return _which("websockify", PROJECT_ROOT / ".venv/bin/websockify")
+
+
+def _public_websockify_cmd() -> tuple[str, ...] | None:
+    # 虚拟环境搬家后 console script 的 shebang 仍可能指向旧路径。
+    import importlib.util
+    if importlib.util.find_spec("websockify"):
+        return sys.executable, "-m", "websockify"
+    binary = _websockify()
+    return (binary,) if binary else None
 
 
 def help_available() -> bool:
@@ -861,7 +900,7 @@ async def _open_view(item: dict, slot: int) -> str:
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     else:                 # public：noVNC 只听本机，由免费公共隧道转出去
         link = await asyncio.create_subprocess_exec(
-            _websockify(), "--web", _novnc_web(), f"127.0.0.1:{view_port(slot)}", f"127.0.0.1:{target}",
+            *_public_websockify_cmd(), "--web", _novnc_web(), f"127.0.0.1:{view_port(slot)}", f"127.0.0.1:{target}",
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     item["procs"].append(link)
     await asyncio.sleep(2)
