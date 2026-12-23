@@ -856,6 +856,10 @@ async def cmd_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.data and query.data.startswith("sw:"):
+        from src.seatalk_worker_admin import handle_callback as seatalk_worker_callback
+        await seatalk_worker_callback(update)
+        return
     if not auth_check(query.from_user.id):
         return
     data = query.data
@@ -2115,6 +2119,7 @@ def create_app(
             BotCommand("sessions", "历史会话"),
             BotCommand("status", "活跃会话"),
             BotCommand("issues", "issue 状态汇总（待验证/处理中/待处理）"),
+            BotCommand("workers", "SeaTalk Worker/ADS 后台（仅 SeaTalk 话题）"),
             BotCommand("trust", "项目信任开关"),
             BotCommand("whoami", "你的 ID"),
         ])
@@ -2162,6 +2167,9 @@ def create_app(
     app.add_handler(CommandHandler("sessions", cmd_sessions))
     app.add_handler(CommandHandler("status", cmd_status))
     app.add_handler(CommandHandler("issues", cmd_issues))
+    if role == 'runtime':
+        from src.seatalk_worker_admin import cmd_workers
+        app.add_handler(CommandHandler("workers", cmd_workers))
     app.add_handler(CommandHandler("new", cmd_new))
     app.add_handler(CommandHandler("abort", cmd_abort))
     app.add_handler(CommandHandler("stop", cmd_abort))

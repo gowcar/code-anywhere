@@ -1,0 +1,216 @@
+"""Read-only SeaTalk Worker/ADS administration in the bound Telegram topic."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import secrets
+import time
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+from src import config, projects
+
+
+PROJECT = str(Path(__file__).resolve().parents[2] / "digital-buddy-seatalk")
+ADMIN_USER_ID = 1706605082
+PAGE_SIZE = 8
+_actions: dict[str, tuple[float, tuple]] = {}
+
+
+def authorized(*, chat_id, thread_id, user_id, chat_type) -> bool:
+    """One configured Telegram user, the existing chat and this project's topic."""
+    return (chat_type in {"private", "supergroup"} and chat_id == config.CHAT_ID
+            and thread_id is not None and thread_id == projects.get_topic(PROJECT)
+            and config.ALLOWED_USERS == {ADMIN_USER_ID} and not config.ALLOW_ALL
+            and user_id == ADMIN_USER_ID)
+
+
+def _api(path: str) -> dict:
+    origin = os.getenv("SEATALK_WORKER_ADMIN_URL", "https://st.buddy.shopee.io").rstrip("/")
+    key = os.getenv("SEATALK_WORKER_ADMIN_KEY", "")
+    url = urlsplit(origin)
+    if (url.scheme != "https" or not url.hostname or url.username or url.password
+            or url.path or url.query or url.fragment or not re.fullmatch(r"[a-fA-F0-9]{64}", key)
+            or not path.startswith("/_internal/admin/workers")):
+        raise RuntimeError("SeaTalk Worker admin API is not configured")
+    try:
+        response = httpx.get(origin + path, headers={"Authorization": "Bearer " + key,
+                                                    "Accept": "application/json"},
+                             timeout=8, follow_redirects=False)
+        if response.status_code != 200:
+            raise RuntimeError("SeaTalk Worker admin API unavailable")
+        result = response.json()
+        if not isinstance(result, dict):
+            raise ValueError("Invalid admin response")
+        return result
+    except (httpx.HTTPError, ValueError) as exc:
+        raise RuntimeError("SeaTalk Worker admin API unavailable") from exc
+
+
+async def _get(path: str) -> dict:
+    return await asyncio.to_thread(_api, path)
+
+
+def _button(text: str, action: tuple) -> InlineKeyboardButton:
+    if len(_actions) > 1000:
+        now = time.monotonic()
+        for old, (expires, _) in list(_actions.items()):
+            if expires < now:
+                _actions.pop(old, None)
+    token = secrets.token_urlsafe(9)
+    _actions[token] = (time.monotonic() + 600, action)
+    return InlineKeyboardButton(text, callback_data="sw:" + token)
+
+
+def _keyboard(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(rows)
+
+
+def _time(value) -> str:
+    if not isinstance(value, (int, float)) or value <= 0:
+        return "未知"
+    return datetime.fromtimestamp(value / 1000, timezone(timedelta(hours=8))).strftime("%m-%d %H:%M:%S SGT")
+
+
+async def _list(page: int):
+    data = await _get("/_internal/admin/workers")
+    workers = data.get("workers", [])
+    if not isinstance(workers, list):
+        raise RuntimeError("Invalid Worker list")
+    page = min(page, max(0, (len(workers) - 1) // PAGE_SIZE))
+    selected = workers[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
+    lines = [f"SeaTalk Worker · {len(workers)} 个有效租约/本机候选 · 第 {page + 1} 页", f"查询：{_time(data.get('queriedAt'))}"]
+    rows = []
+    for worker in selected:
+        wid = worker.get("id", "")
+        scope = "本实例" if worker.get("local", True) else "其他实例"
+        lines.append(f"• {wid} · {worker.get('phase') or '未知'} · 账号 {worker.get('accountId') or '未绑定'} · {scope}")
+        rows.append([_button(wid, ("worker", wid))])
+    if not selected:
+        lines.append("暂无注册 Worker")
+    nav = []
+    if page:
+        nav.append(_button("上一页", ("list", page - 1)))
+    if (page + 1) * PAGE_SIZE < len(workers):
+        nav.append(_button("下一页", ("list", page + 1)))
+    if nav:
+        rows.append(nav)
+    rows.append([_button("刷新", ("list", page))])
+    return "\n".join(lines), _keyboard(rows)
+
+
+async def _worker(wid: str):
+    from urllib.parse import quote
+    data = await _get("/_internal/admin/workers/" + quote(wid, safe=""))
+    worker = data.get("worker") or {}
+    ads = data.get("ads") or {}
+    snapshot = ads.get("snapshot") or {}
+    connection = data.get("connection") or {}
+    connection_text = ("其他实例持有，未直接核实" if connection.get("state") == "not-local"
+                       else f"{connection.get('state') or '未知'} / {connection.get('phase') or '未知'}")
+    lines = [f"Worker {worker.get('id')}", f"账号：{worker.get('accountId') or '未绑定'}",
+             f"注册状态：{worker.get('phase') or '未知'}", f"上游连接：{connection_text}",
+             f"ADS 切流门禁：{ads.get('state') or '无账号'}", f"快照会话：{snapshot.get('conversations', '未知')} · 观测 {_time(snapshot.get('observedAt'))}",
+             f"同步更新：{_time((ads.get('sync') or {}).get('updatedAt'))}",
+             f"查询：{_time(data.get('queriedAt'))}"]
+    if ads.get("blockers"):
+        lines.append("未就绪项：" + ", ".join(ads["blockers"][:8]))
+    rows = [[_button("ADS 会话", ("sessions", wid, 0))], [_button("返回 Worker 列表", ("list", 0))]]
+    return "\n".join(lines), _keyboard(rows)
+
+
+async def _sessions(wid: str, page: int):
+    from urllib.parse import quote
+    data = await _get("/_internal/admin/workers/" + quote(wid, safe="") + f"/conversations?page={page}")
+    worker = data.get("worker") or {}
+    lines = [f"{wid} · ADS 会话 {data.get('total', 0)} · 第 {page + 1} 页",
+             f"快照：{data.get('phase') or '未知'} · {_time(data.get('observedAt'))}"]
+    rows = []
+    if not data.get("available"):
+        lines.append("ADS 暂不可用或 Worker 尚未绑定账号")
+    for item in data.get("conversations", []):
+        typ, cid = item.get("type", ""), str(item.get("id", ""))
+        coverage = "快照外" if not item.get("inSnapshot", True) else "快照内"
+        lines.append(f"• {typ}:{cid} · {coverage} · {item.get('messageCount', 0)} 条 · 最近 {_time(item.get('latestAt'))}")
+        rows.append([_button(f"{typ}:{cid}"[:60], ("conversation", wid, typ, cid, page))])
+    nav = []
+    if page:
+        nav.append(_button("上一页", ("sessions", wid, page - 1)))
+    if data.get("hasNext"):
+        nav.append(_button("下一页", ("sessions", wid, page + 1)))
+    if nav:
+        rows.append(nav)
+    rows.append([_button("返回 Worker", ("worker", worker.get("id") or wid))])
+    return "\n".join(lines), _keyboard(rows)
+
+
+async def _conversation(wid: str, typ: str, cid: str, page: int):
+    from urllib.parse import quote
+    path = "/_internal/admin/workers/" + quote(wid, safe="") + "/conversations/" + quote(typ, safe="") + "/" + quote(cid, safe="")
+    data = await _get(path)
+    history = data.get("history") or {}
+    group = data.get("groupSync") or {}
+    lines = [f"ADS 会话 {typ}:{cid}", f"Worker：{wid} · 账号：{(data.get('worker') or {}).get('accountId')}",
+             f"当前快照：{'包含' if data.get('inSnapshot') else '未包含'} · {_time(data.get('snapshotAt'))}",
+             f"已存消息：{data.get('messages', 0)} · 最近 {_time(data.get('latestMessageAt'))}",
+             f"历史覆盖：{('完整' if history.get('complete') else '未证实完整') if history else '未知'} · {_time(history.get('updatedAt'))}",
+             f"历史目标观测：{_time(data.get('historyTargetAt'))}"]
+    if group:
+        lines.append(f"群同步：{'追平' if group.get('caughtUp') else '未追平'} · {_time(group.get('updatedAt'))}")
+    lines.append(f"查询：{_time(data.get('queriedAt'))}")
+    return "\n".join(lines), _keyboard([[_button("返回会话列表", ("sessions", wid, page))]])
+
+
+async def _render(action: tuple):
+    kind, *args = action
+    if kind == "list":
+        return await _list(*args)
+    if kind == "worker":
+        return await _worker(*args)
+    if kind == "sessions":
+        return await _sessions(*args)
+    if kind == "conversation":
+        return await _conversation(*args)
+    raise ValueError("Invalid Worker action")
+
+
+async def cmd_workers(update, context):
+    message = update.effective_message
+    if not authorized(chat_id=message.chat_id, thread_id=message.message_thread_id,
+                      user_id=update.effective_user.id, chat_type=message.chat.type):
+        return
+    try:
+        text, markup = await _list(0)
+    except RuntimeError:
+        await message.reply_text("SeaTalk Worker 后台暂不可用；请稍后重试。")
+        return
+    await message.reply_text(text, reply_markup=markup)
+
+
+async def handle_callback(update) -> bool:
+    query = update.callback_query
+    if not isinstance(query.data, str) or not query.data.startswith("sw:"):
+        return False
+    message = query.message
+    if not message or not authorized(chat_id=message.chat_id, thread_id=message.message_thread_id,
+                                     user_id=query.from_user.id, chat_type=message.chat.type):
+        await query.answer("此话题无权限", show_alert=True)
+        return True
+    token = query.data[3:]
+    entry = _actions.get(token)
+    if not entry or entry[0] < time.monotonic():
+        await query.answer("按钮已过期，请重新发送 /workers", show_alert=True)
+        return True
+    await query.answer()
+    try:
+        text, markup = await _render(entry[1])
+        await query.edit_message_text(text, reply_markup=markup)
+    except (RuntimeError, ValueError):
+        await message.reply_text("Worker 状态已变化或后台暂不可用；请重新发送 /workers。")
+    return True
