@@ -188,9 +188,31 @@ async def _sessions(wid: str, page: int):
 
 
 async def _conversation(wid: str, typ: str, cid: str, page: int):
+    return await _conversation_history(wid, typ, cid, page, (None,))
+
+
+def _message_path(wid: str, typ: str, cid: str) -> str:
     from urllib.parse import quote
-    path = "/_internal/admin/workers/" + quote(wid, safe="") + "/conversations/" + quote(typ, safe="") + "/" + quote(cid, safe="")
-    data = await _get(path)
+    return ("/_internal/admin/workers/" + quote(wid, safe="") + "/conversations/"
+            + quote(typ, safe="") + "/" + quote(cid, safe=""))
+
+
+def _message_line(item: dict) -> str:
+    sender = str(item.get("sender") or "未知成员").replace("\n", " ")[:70]
+    body = str(item.get("text") or "[内容不可用]")
+    body = re.sub(r"[\x00-\x1f\x7f]+", " ", body).strip()[:280]
+    thread = " · Thread 回复" if item.get("threadId") else ""
+    return f"{_time(item.get('sentAt'))} · {sender}{thread}\n{body}"
+
+
+async def _conversation_history(wid: str, typ: str, cid: str, page: int,
+                                cursors: tuple[str | None, ...]):
+    path = _message_path(wid, typ, cid)
+    data, history_page = await asyncio.gather(
+        _get(path), _get(path + "/messages" + ("?before=" + cursors[-1] if cursors[-1] else "")))
+    page_messages = history_page.get("messages")
+    if not isinstance(page_messages, list) or len(page_messages) > PAGE_SIZE:
+        raise RuntimeError("Invalid SeaTalk history page")
     history = data.get("history") or {}
     group = data.get("groupSync") or {}
     worker = data.get("worker") or {}
@@ -201,8 +223,42 @@ async def _conversation(wid: str, typ: str, cid: str, page: int):
              f"历史目标观测：{_time(data.get('historyTargetAt'))}"]
     if group:
         lines.append(f"群同步：{'追平' if group.get('caughtUp') else '未追平'} · {_time(group.get('updatedAt'))}")
-    lines.append(f"查询：{_time(data.get('queriedAt'))}")
-    return "\n".join(lines), _keyboard([[_button("返回会话列表", ("sessions", wid, page))]])
+    lines.append(f"\n最近已存历史 · 第 {len(cursors)} 页 · 本页 {len(page_messages)} 条")
+    if not page_messages:
+        lines.append("暂无已存消息")
+    for item in page_messages:
+        lines.append(_message_line(item))
+    if history.get("complete") is not True:
+        lines.append("历史覆盖未证实完整")
+    rows = []
+    nav = []
+    if len(cursors) > 1:
+        nav.append(_button("较新", ("history", wid, typ, cid, page, cursors[:-1])))
+    if history_page.get("hasMore") and history_page.get("nextBefore"):
+        nav.append(_button("更早", ("history", wid, typ, cid, page,
+                                  cursors + (history_page["nextBefore"],))))
+    if nav:
+        rows.append(nav)
+    rows.append([_button("总结摘要（最近消息）", ("summary", wid, typ, cid, page))])
+    rows.append([_button("返回会话列表", ("sessions", wid, page))])
+    return "\n\n".join(lines), _keyboard(rows)
+
+
+async def _summary(wid: str, typ: str, cid: str, page: int):
+    from src.seatalk_conversation_summary import summarize
+    path = _message_path(wid, typ, cid)
+    history_page = await _get(path + "/messages?limit=30")
+    messages = history_page.get("messages", [])
+    if not isinstance(messages, list):
+        raise RuntimeError("Invalid SeaTalk history")
+    summary = await asyncio.to_thread(summarize, messages)
+    coverage = "历史覆盖未证实完整" if history_page.get("historyComplete") is not True else ""
+    lines = [f"{_conversation_label(history_page)} · 最近 {len(messages)} 条已存消息摘要", summary]
+    if coverage:
+        lines.append(coverage)
+    return "\n\n".join(lines), _keyboard([
+        [_button("返回会话历史", ("history", wid, typ, cid, page, (None,)))],
+        [_button("返回会话列表", ("sessions", wid, page))]])
 
 
 async def _render(action: tuple):
@@ -215,6 +271,10 @@ async def _render(action: tuple):
         return await _sessions(*args)
     if kind == "conversation":
         return await _conversation(*args)
+    if kind == "history":
+        return await _conversation_history(*args)
+    if kind == "summary":
+        return await _summary(*args)
     raise ValueError("Invalid Worker action")
 
 

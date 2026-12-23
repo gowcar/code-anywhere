@@ -1,4 +1,4 @@
-"""SeaTalk admin commands stay in the bound topic and never expose message bodies."""
+"""SeaTalk admin commands stay in the bound topic and page selected history."""
 
 import asyncio
 import os
@@ -124,7 +124,9 @@ class SeatalkWorkerAdminTests(unittest.TestCase):
 
     def test_conversation_name_in_detail_and_safe_fallback(self):
         worker = {"id": "worker-1", "accountId": "123", "accountEmail": "owner@example.test"}
-        async def read(_path):
+        async def read(path):
+            if path.endswith("/messages"):
+                return {"messages": [], "hasMore": False}
             return {"worker": worker, "type": "group", "id": "44", "displayName": "Project Room",
                     "messages": 0, "inSnapshot": False}
         with patch.object(admin, "_get", read):
@@ -137,6 +139,43 @@ class SeatalkWorkerAdminTests(unittest.TestCase):
         button = admin._conversation_button({"type": "group", "id": "44", "displayName": "Long name " * 15})
         self.assertLessEqual(len(button), 60)
         self.assertTrue(button.endswith("群聊 ID 44"))
+
+    def test_conversation_history_pages_and_summary_are_explicit(self):
+        worker = {"id": "worker-1", "accountId": "123", "accountEmail": "owner@example.test"}
+        paths = []
+        async def read(path):
+            paths.append(path)
+            if path.endswith("/messages"):
+                return {"type": "group", "id": "44", "displayName": "Project Room", "hasMore": True,
+                        "nextBefore": "1000.0000000000000001", "messages": [{"sentAt": 1000,
+                        "sender": "person@example.test", "text": "first page", "summarizable": True}]}
+            if "?before=" in path:
+                return {"messages": [{"sentAt": 900, "sender": "person@example.test",
+                                      "text": "older page"}], "hasMore": False}
+            if path.endswith("/messages?limit=30"):
+                return {"type": "group", "id": "44", "displayName": "Project Room",
+                        "messages": [{"sentAt": 1000, "sender": "person@example.test",
+                                      "text": "first page", "summarizable": True}],
+                        "historyComplete": False}
+            return {"worker": worker, "type": "group", "id": "44", "displayName": "Project Room",
+                    "messages": 2, "history": {"complete": False}}
+        with patch.object(admin, "_get", read):
+            details, buttons = asyncio.run(admin._conversation("worker-1", "group", "44", 0))
+            self.assertIn("first page", details)
+            self.assertIn("历史覆盖未证实完整", details)
+            actions = [admin._actions[button.callback_data[3:]][1]
+                       for row in buttons.inline_keyboard for button in row]
+            earlier = next(action for action in actions if action[0] == "history")
+            older, _ = asyncio.run(admin._render(earlier))
+            self.assertIn("older page", older)
+            with patch("src.seatalk_conversation_summary.summarize", return_value="讨论了计划，尚待确认。") as model:
+                summary, _ = asyncio.run(admin._summary("worker-1", "group", "44", 0))
+            model.assert_called_once()
+            self.assertIn("讨论了计划，尚待确认。", summary)
+            self.assertIn("最近 1 条", summary)
+            self.assertIn("历史覆盖未证实完整", summary)
+        self.assertTrue(any("?before=1000.0000000000000001" in path for path in paths))
+        self.assertTrue(any("/messages?limit=30" in path for path in paths))
 
 
 if __name__ == "__main__":
