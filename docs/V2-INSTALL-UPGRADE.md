@@ -43,6 +43,8 @@ ca status
 
 `ca upgrade` 更新 Code Anywhere 和它管理的桥接服务。已经配置的 OpenCode 服务使用独立的固定版本和数据目录，按下节独立维护。只需远程执行的设备由 `/nodes` 更新 Node Agent，步骤见 [Node Agent](NODE-AGENT.md)。
 
+在 V2 服务器上用 `ca nodes` 查看已接入设备，或用 `ca nodes <名称或 ID>` 查当前连接。Codex、Claude 的用户级节点查询工具和全局指引也可用 `./setup --only tools,mcp,rules` 补装。
+
 ## 启用 OpenCode Web/CLI 与 Telegram
 
 以下使用一台已通过上面健康检查的 Linux 服务器，OpenCode v2.5.1 官方 Linux x64 或 arm64 构建，以及你有权使用的 OpenAI Responses 兼容端点。初次启用时，为新建的话题选择专用项目根目录，Runtime 会发现该目录下已经有用户消息的原生会话。

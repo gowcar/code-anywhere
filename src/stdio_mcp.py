@@ -31,7 +31,7 @@ class StdioMCP:
         self.name, self.version = name, version
         self.tools: dict[str, dict] = {}
 
-    def tool(self):
+    def tool(self, *, read_only: bool = False):
         """装饰器：把 async 函数登记为工具；参数类型和默认值生成输入 schema，docstring 作为说明。函数本身不变。"""
         def register(fn):
             hints = typing.get_type_hints(fn)
@@ -45,6 +45,10 @@ class StdioMCP:
                 "spec": {"name": fn.__name__, "description": inspect.cleandoc(fn.__doc__ or ""),
                          "inputSchema": {"type": "object", "properties": properties, "required": required}},
             }
+            if read_only:
+                self.tools[fn.__name__]["spec"]["annotations"] = {
+                    "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False,
+                }
             return fn
         return register
 

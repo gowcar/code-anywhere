@@ -53,6 +53,7 @@ def configure(root: Path, workspace: Path, binary: Path, port: int, key: str, ba
     password_file.chmod(0o600)
     config = root / "config/opencode/opencode.json"
     if not config.exists():
+        discovery = Path(__file__).resolve().with_name("node-discovery")
         config.write_text(json.dumps({
             "$schema": "https://opencode.ai/config.json", "model": "yard/" + model, "autoupdate": False,
             "providers": {"yard": {
@@ -60,6 +61,9 @@ def configure(root: Path, workspace: Path, binary: Path, port: int, key: str, ba
                 "package": "@opencode/ai/providers/openai-compatible/responses",
                 "settings": {"baseURL": base_url, "apiKey": "{env:CA_MODEL_API_KEY}", "transport": "http"},
                 "models": {model: {"name": model}},
+            }},
+            "mcp": {"servers": {
+                "ca_nodes": {"type": "local", "command": [str(discovery)], "codemode": False},
             }},
         }, indent=2) + "\n")
     tool_path = os.environ.get("PATH", os.defpath)

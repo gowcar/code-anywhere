@@ -11,10 +11,12 @@ from aiohttp import ClientSession, web
 
 from src.node_agent import link
 from src.node_agent.account import AccountNodes, build_mcp
+from src.node_agent.discovery import build_mcp as build_discovery
 from src.node_agent.daemon import NodeDaemon
 from src.node_agent.errors import NodeUnavailable
 from src.node_agent.link_installer import installer_source
 from src.node_agent.policy import signed
+from src.node_agent.provision import Provisioner
 from src.node_agent.proxy import NodeConnection
 from src.node_agent.registry import NodeRegistry, private_json
 from src.node_agent.relay import NodeRelay, add_routes
@@ -228,6 +230,22 @@ class NodeRelayTests(unittest.IsolatedAsyncioTestCase):
         registry.save_execution('test-mac', 'project', 2)
         with self.assertRaises(PermissionError):
             await account.call('test-mac', 'fs.read', {'path': str(self.project / 'x')})
+
+    async def test_session_discovery_lists_isolated_device_and_separates_outage_from_registration(self):
+        registry = NodeRegistry(self.root / 'registry.json', self.grants)
+        private_json(registry.path, {'version': 1, 'nodes': {}, 'labels': {'test-mac': 'm4'}})
+        discovery = build_discovery(Provisioner(registry))
+        self.assertEqual(set(discovery.tools), {'list_nodes', 'node_status'})
+        for tool in discovery.tools.values():
+            self.assertTrue(tool['spec']['annotations']['readOnlyHint'])
+        devices = await discovery.tools['list_nodes']['fn']()
+        self.assertEqual(devices, {'nodes': [{'id': 'test-mac', 'name': 'm4', 'execution_mode': 'project'}]})
+        status = discovery.tools['node_status']['fn']
+        self.assertEqual((await status('unknown'))['status'], 'not_registered')
+        self.assertEqual((await status('m4'))['status'], 'connection_unavailable')
+        await self.connect()
+        self.assertEqual((await status('M4'))['status'], 'online')
+        self.assertEqual((await status('test-mac'))['id'], 'test-mac')
 
     async def test_installer_is_code_only_and_preserves_executor_service(self):
         source = installer_source()

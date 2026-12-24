@@ -37,12 +37,19 @@ checks the same signed operation. Only the poll and public installer routes are
 exposed through the HTTPS ingress; the signed RPC route is loopback-only. Relay
 failure does not prevent the independent Guardian from starting or chatting.
 
-The global `ca_nodes` MCP discovers devices from the same `/nodes` registry in
-all new project sessions. File/command access through these account tools requires
-an explicitly owner-enabled **Trusted Full** device, an enabled existing grant,
-and matching current local/remote execution revisions. Project-isolated devices
-still require their specific project binding; discovery does not expand grants.
-Per-project memory remains separate. The model cannot grant itself device Full.
+The installer adds the read-only `ca_nodes` MCP to Codex and Claude user
+configuration and to new managed OpenCode configurations. It provides
+`list_nodes` and `node_status` from the same registry and health check as
+Guardian `/nodes`. Already running CLI sessions can use `ca nodes` to list
+devices or `ca nodes <name-or-id>` for an on-demand connection check. MCP
+registrations are available when the client starts or reloads its configuration.
+
+Deployments with an existing account-level `ca_nodes` configuration retain it.
+Its file/command access requires an explicitly owner-enabled **Trusted Full**
+device, an enabled existing grant, and matching current local/remote execution
+revisions. Project-isolated devices require their own project binding.
+Discovery tools expose device names, IDs, configured execution modes and
+connection status. File and command authorization stays with the execution tools.
 
 `/nodes` reports **连接不可达 · 设备状态未知** when its current transport fails;
 that is not evidence the computer is powered off. Installing MCP tools, pairing a

@@ -5,6 +5,7 @@
 #   ca doctor      全面体检：依赖、配置、服务，并让 Claude / Codex 各真的回答一句
 #   ca config      修改配置文件（show 只看状态，path 打印位置）
 #   ca logs        实时看服务日志（Ctrl+C 退出）
+#   ca nodes [设备] 查看 V2 节点清单，或按名称 / ID 检查连接
 #   ca restart     重启服务
 #   ca uninstall   卸载（只删 code-anywhere 自己装的东西）
 set -euo pipefail
@@ -45,6 +46,8 @@ case "${1:-help}" in
     "${REPO}/.venv/bin/python" "${REPO}/provision/setup.py" --only models ;;
   config)
     shift; exec "${REPO}/tools/ca-config" "$@" ;;
+  nodes)
+    shift; exec "${REPO}/scripts/node-discovery" --json "$@" ;;
   logs)
     if [ "$(uname)" = Darwin ]; then
       exec tail -n 50 -F "${REPO}/logs/code-anywhere.log"
@@ -62,5 +65,5 @@ case "${1:-help}" in
   version|-v|--version)
     git -C "${REPO}" log -1 --format='%h (%cd)' --date=short ;;
   help|-h|--help|*)
-    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

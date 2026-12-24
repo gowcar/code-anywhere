@@ -33,6 +33,11 @@ LEGACY_ENV = REPO / ".env"   # 旧位置：只读，合并进 CONFIG_FILE
 MCP_CMD = str(REPO / "scripts" / "session-mcp")
 BROWSER_MCP_CMD = str(REPO / "scripts" / "browser-mcp")
 VISION_MCP_CMD = str(REPO / "scripts" / "vision-mcp")
+NODE_DISCOVERY_MCP_CMD = str(REPO / "scripts" / "node-discovery")
+USER_MCP_SERVERS = (
+    ("local-sessions", MCP_CMD), ("browser", BROWSER_MCP_CMD),
+    ("vision", VISION_MCP_CMD), ("ca_nodes", NODE_DISCOVERY_MCP_CMD),
+)
 PLAYWRIGHT_MCP = HOME / ".local" / "share" / "code-anywhere" / "playwright-mcp"
 PLAYWRIGHT_MCP_VERSION = "0.0.83"
 BEGIN, END = "<!-- code-anywhere:begin -->", "<!-- code-anywhere:end -->"
@@ -580,8 +585,8 @@ def step_hooks():
 
 
 def step_mcp():
-    """local-sessions、共享浏览器与无状态 GPT 读图 MCP（Claude 与 Codex 两边）"""
-    for name, cmd in (("local-sessions", MCP_CMD), ("browser", BROWSER_MCP_CMD), ("vision", VISION_MCP_CMD)):
+    """为 Claude 和 Codex 注册 Code Anywhere 的用户级 MCP。"""
+    for name, cmd in USER_MCP_SERVERS:
         if which("claude"):
             if run([which("claude"), "mcp", "get", name]).returncode == 0:
                 ok(f"Claude 已注册 {name}")
@@ -1001,12 +1006,15 @@ def uninstall() -> None:
         with contextlib.redirect_stdout(io.StringIO()):
             hook_install.uninstall()
         ok("已从 ~/.claude/settings.json 移除 code-anywhere 的 hooks（其他设置不动）")
-    for name in ("local-sessions", "browser", "vision"):
-        if which("claude") and run([which("claude"), "mcp", "get", name]).returncode == 0:
+    for name, command in USER_MCP_SERVERS:
+        claude = run([which("claude"), "mcp", "get", name]) if which("claude") else None
+        if claude and claude.returncode == 0 and (name != "ca_nodes" or command in claude.stdout):
             run([which("claude"), "mcp", "remove", "--scope", "user", name])
             ok(f"已从 Claude 注销 MCP：{name}")
         config = HOME / ".codex" / "config.toml"
         if which("codex") and config.exists() and f"[mcp_servers.{name}]" in config.read_text():
+            if name == "ca_nodes" and command not in run([which("codex"), "mcp", "get", name]).stdout:
+                continue
             run([which("codex"), "mcp", "remove", name])
             ok(f"已从 Codex 注销 MCP：{name}")
     for target in (HOME / ".claude" / "CLAUDE.md", HOME / ".codex" / "AGENTS.md"):

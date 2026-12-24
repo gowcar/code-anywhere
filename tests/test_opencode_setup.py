@@ -29,6 +29,10 @@ class SetupTests(unittest.TestCase):
             unit = setup.configure(root, workspace, binary, 4096, "test-key", "https://provider.invalid/v1", "model-a")
             secret = (root / "password").read_text()
             config = root / "config/opencode/opencode.json"
+            discovery = json.loads(config.read_text())["mcp"]["servers"]["ca_nodes"]
+            self.assertEqual(discovery["type"], "local")
+            self.assertFalse(discovery["codemode"])
+            self.assertTrue(Path(discovery["command"][0]).is_file())
             config.write_text('{"user":"custom configuration"}')
             changed = setup.configure(root, workspace, binary, 8000, "", "https://other.invalid/v1", "model-b",
                                       hostname="10.71.1.34")
