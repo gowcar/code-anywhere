@@ -5,6 +5,7 @@
 > incorrect and are superseded by the current resource guide. Shared knowledge
 > lives in the existing private EI KB, not in a Buddy or Code Anywhere copy. The
 > 266 indexed source resources are application references, not 266 generic EI components.
+> See the [verified correction](CORRECTION.md) for the active ownership and authority.
 
 Code Anywhere V2 now advertises registered design systems through the shared
 OpenCode instruction configuration and provides the read-only `ca_design` MCP.
