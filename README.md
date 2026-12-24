@@ -56,6 +56,8 @@ curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.s
 
 它会问你需要的东西，然后帮你配好。
 
+**复用设计系统**：V2 可在 Web、TUI、Telegram 共用已登记的设计资源。对话中可说“请采用 DigitalBuddy 设计系统的风格，先查指南和 tokens”；可用资源通过 `ca design list` 查询，接入方式见[设计系统资源](docs/DESIGN-SYSTEMS.md)。
+
 ## 日常怎么用
 
 **开始一个项目**：在私聊里发 `/new 项目名`（默认 Claude，`/new 项目名 codex` 用 Codex），立刻出现同名 Thread，进去直接说话。已有的目录也可以：在服务器上进入目录运行一次 `claude` 或 `codex` 说句话，5 分钟内自动出现话题。
