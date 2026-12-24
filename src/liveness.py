@@ -33,7 +33,7 @@ STALL = 300          # 运行中无进展超过这么久判为疑似卡住
 TITLE_STABLE = 20    # 状态稳定这么久才改话题名
 TITLE_GAP = 60       # 同一话题两次改名的最小间隔
 NAMES_FILE = PROJECT_ROOT / ".topic-names.json"
-CARDS_FILE = PROJECT_ROOT / ".liveness-cards.json"  # 当前卡片编号：重启后据此清掉旧卡，保证每个话题只有一张
+CARDS_FILE = PROJECT_ROOT / ".liveness-cards.json"  # 只存话题与卡片 ID，供 Worker 重启恢复
 
 EMOJI = {"running": "🟢", "waiting": "🟡", "retrying": "🔴", "stalled": "🔴", "idle": ""}
 _KNOWN_PREFIX = re.compile(r"^(?:🟢|🟡|🔴|🟠|⚪)\s*|\s*(?:🟢|🟡|🔴|🟠|⚪)$")
@@ -292,6 +292,17 @@ def _save_cards() -> None:
         log.warning("[liveness] 保存卡片编号失败", exc_info=True)
 
 
+def _load_cards() -> dict[int, int]:
+    try:
+        cards = json.loads(CARDS_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(cards, dict):
+        return {}
+    return {int(tid): mid for tid, mid in cards.items()
+            if tid.isdecimal() and int(tid) > 0 and type(mid) is int and mid > 0}
+
+
 def draft_id(topic_id: int, frame: int = 0) -> int:
     """每次刷新换一个编号：同编号的更新会被客户端做“逐字打出”的动画，开头一变就从头重打，
     2.5 秒刷新一次时永远只显示出第一个字。换编号则直接整条替换。"""
@@ -340,6 +351,10 @@ class Monitor:
         # 私聊 Thread 在原消息上刷新，避免挪动状态卡产生新的未读消息。
         self.private_mode = int(chat_id) > 0
         self.card_every = PRIVATE_CARD_EVERY if self.private_mode else CARD_EVERY
+        if self.private_mode:
+            # Adopt persisted IDs before watcher recovery can publish progress.
+            for topic_id, message_id in _load_cards().items():
+                _topics.setdefault(topic_id, Topic(topic_id, state="unknown", card_id=message_id))
         _monitor = self
 
     def _min_gap(self) -> float:
@@ -392,14 +407,10 @@ class Monitor:
             log.warning("[liveness] TG 限流，暂停 %.0f 秒", seconds + 5)
 
     async def run(self):
-        # 上次运行留下的状态卡：重启后没人再更新它，先删掉，保证每个话题只有一张
-        try:
-            leftovers = json.loads(CARDS_FILE.read_text())
-        except (OSError, ValueError):
-            leftovers = {}
-        for message_id in leftovers.values():
-            await self._delete(message_id)
-        _save_cards()
+        if not self.private_mode:
+            for message_id in _load_cards().values():
+                await self._delete(message_id)
+            _save_cards()
         # 重启前改过名的话题（如还挂着 🟢）先纳入检查，状态稳定后自动恢复
         for tid, entry in _load_names().items():
             if entry.get("applied") != entry.get("base"):
@@ -421,10 +432,10 @@ class Monitor:
             topic_id, pane, cwd = info.get("topic_id"), info.get("tmux_pane"), info.get("cwd")
             if not topic_id or not pane or topic_id in seen or projects.get_path(topic_id) != cwd:
                 continue
-            seen.add(topic_id)
             backend = info.get("backend", "claude")
             if backends.get_backend(cwd) != backend:
                 continue
+            seen.add(topic_id)
             try:
                 screen = await backends.command("tmux", "capture-pane", "-p", "-t", pane)
             except Exception:
@@ -445,6 +456,10 @@ class Monitor:
                     snap.context = f"已用 {pct}%"
             if any(p.get("session_id") == sid for p in _pending_permission_events()):
                 snap.state = "waiting"
+            restored = _topics.get(topic_id)
+            if (not screen and snap.state == "idle" and restored
+                    and restored.state == "unknown" and restored.card_id):
+                continue  # 终端已绑定，但还没读到状态，保留旧卡到下一次采样
             size = _size(info.get("transcript_path"))
             await self.observe(topic_id, snap, size, now)
         for topic_id in list(_topics):
@@ -457,7 +472,7 @@ class Monitor:
         if key != topic.progress_key:
             topic.progress_key, topic.last_progress = key, now
         active = snap.state in ("running", "retrying")
-        if active and topic.turn_started is None:
+        if topic.turn_started is None and (active or (snap.state == "waiting" and topic.card_id)):
             topic.turn_started, topic.last_progress = now, now
             topic.out_base = snap.total_out
         if snap.total_out and not snap.tokens:  # Codex：本轮输出 token = 累计 - 本轮开始时
@@ -511,7 +526,7 @@ class Monitor:
                 topic.card_updating = False
 
     async def _update_card(self, topic: Topic, now: float, force: bool):
-        if not topic.turn_started or (not force and now - topic.turn_started < CARD_AFTER):
+        if not topic.turn_started or (not force and not topic.card_id and now - topic.turn_started < CARD_AFTER):
             return
         if topic.state == "idle" or self._paused():
             return

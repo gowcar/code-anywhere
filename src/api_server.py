@@ -735,7 +735,7 @@ def _consume_recovered_input(path: str, text: str, event_end: int) -> bool:
 
 async def stop_watchers() -> None:
     """停服务时先停监听，再关 TG 连接：避免“处理了却发送失败”的消息被当成已转发。"""
-    global _binding_recovery_task
+    global _binding_recovery_task, _liveness_task
     if _binding_recovery_task:
         _binding_recovery_task.cancel()
         await asyncio.gather(_binding_recovery_task, return_exceptions=True)
@@ -744,6 +744,10 @@ async def stop_watchers() -> None:
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+    if _liveness_task:
+        _liveness_task.cancel()
+        await asyncio.gather(_liveness_task, return_exceptions=True)
+        _liveness_task = None
     from src.telegram_ui import drafts
     await drafts.close()
 
@@ -1540,13 +1544,18 @@ async def start_api_server():
     await site.start()
     log.info(f"[api] HTTP 服务启动 http://127.0.0.1:{BOT_PORT}")
 
-    # 扫描已经在运行的终端 Claude 会话，补建 watcher
+    # 私聊先从磁盘认领卡片，避免 watcher 恢复时新发。等终端绑定恢复后，再判断旧卡是否应清理。
+    from src import liveness
+    monitor = liveness.Monitor(_bot, config.CHAT_ID) if _bot and config.CHAT_ID else None
     await _recover_active_sessions()
-    global _binding_recovery_task
+    global _binding_recovery_task, _liveness_task
+    if monitor:
+        _liveness_task = asyncio.create_task(monitor.run(), name='ca:liveness')
     _binding_recovery_task = asyncio.create_task(_retry_watcher_bindings(), name='ca:watcher-recovery')
 
 
 _binding_recovery_task: asyncio.Task | None = None
+_liveness_task: asyncio.Task | None = None
 
 
 async def retry_watcher_bindings_once() -> None:

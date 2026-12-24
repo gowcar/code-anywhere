@@ -149,15 +149,27 @@ class PrivateDraftTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(topic.card_id, 99)
             self.assertFalse(topic.card_updating)
 
-    async def test_guardian_starts_the_same_liveness_monitor_as_runtime(self):
-        from src import bot, config, liveness
+    async def test_shared_worker_starts_liveness_after_terminal_recovery(self):
+        from src import api_server, config, liveness
         monitor = SimpleNamespace(run=AsyncMock())
-        application = SimpleNamespace(bot=SimpleNamespace(set_my_commands=AsyncMock()))
-        with patch.object(config, "CHAT_ID", 42), patch.object(liveness, "Monitor", return_value=monitor) as ctor:
-            app = bot.create_app(token="0:TEST", role="guardian")
-            await app.post_init(application)
+        bot = object()
+
+        async def recover():
+            ctor.assert_called_once_with(bot, 42)
+            monitor.run.assert_not_awaited()
+
+        with patch.object(config, "CHAT_ID", 42), \
+             patch.object(api_server, "_bot", bot), \
+             patch.object(api_server.web, "AppRunner", return_value=SimpleNamespace(setup=AsyncMock())), \
+             patch.object(api_server.web, "TCPSite", return_value=SimpleNamespace(start=AsyncMock())), \
+             patch.object(api_server, "_recover_active_sessions", side_effect=recover) as recovery, \
+             patch.object(api_server, "_retry_watcher_bindings", AsyncMock()), \
+             patch.object(api_server, "_binding_recovery_task", None), \
+             patch.object(api_server, "_liveness_task", None), \
+             patch.object(liveness, "Monitor", return_value=monitor) as ctor:
+            await api_server.start_api_server()
             await asyncio.sleep(0)
-        ctor.assert_called_once_with(application.bot, 42)
+        recovery.assert_awaited_once()
         monitor.run.assert_awaited_once()
 
     def test_preview_limit_counts_emoji_without_splitting_surrogates(self):

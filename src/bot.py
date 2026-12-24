@@ -2143,9 +2143,6 @@ def create_app(
 
         if role == "runtime":
             asyncio.create_task(periodic_sync())
-        if config.CHAT_ID:
-            from src import liveness
-            asyncio.create_task(liveness.Monitor(application.bot, config.CHAT_ID).run())
         if role == "runtime":
             from src import browser_pool
             asyncio.create_task(browser_pool.monitor())

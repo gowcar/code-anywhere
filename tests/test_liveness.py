@@ -273,6 +273,33 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(self.bot.sent), 1)                    # 一直只有一张卡，原地更新
         self.assertEqual(liveness.CARDS_FILE.read_text(), '{"7": 101}')
 
+    def test_private_restart_reuses_active_card_and_cleans_up_completed_cards(self):
+        from src import api_server, backends, turn_status
+
+        async def scenario():
+            liveness.CARDS_FILE.write_text('{"7": 55, "9": 66}')
+            mon = liveness.Monitor(self.bot, 42)
+            info = {'topic_id': 7, 'tmux_pane': '%7', 'cwd': '/w/demo', 'backend': 'codex'}
+            screen = AsyncMock(return_value='• Progress reply\n› Ask Codex to do anything')
+            native = {'activity': 'running'}
+            with patch.dict(api_server.terminal_sessions, {'sid': info}, clear=True), \
+                 patch.object(backends, 'get_backend', return_value='codex'), \
+                 patch.object(backends, 'command', screen), \
+                 patch.object(turn_status, 'get', return_value=native):
+                with patch.object(liveness.asyncio, 'sleep', AsyncMock(side_effect=asyncio.CancelledError)):
+                    with self.assertRaises(asyncio.CancelledError):
+                        await mon.run()
+                self.assertEqual(self.bot.sent, [])
+                self.assertEqual(self.bot.deleted, [66])
+                self.assertEqual([m['message_id'] for m in self.bot.edited], [55])
+                self.assertEqual(liveness.CARDS_FILE.read_text(), '{"7": 55}')
+                native['activity'] = 'idle'
+                await mon.tick()
+                self.assertEqual(self.bot.deleted, [66, 55])
+                self.assertEqual(liveness.CARDS_FILE.read_text(), '{}')
+
+        asyncio.run(scenario())
+
     def test_unknown_topic_name_is_never_touched(self):
         asyncio.run(self.mon.observe(8, snap(), 0, 1000))
         asyncio.run(self.mon.observe(8, snap(tokens="↓ 9k"), 0, 1100))

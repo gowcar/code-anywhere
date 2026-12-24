@@ -24,6 +24,9 @@ Passing text round trips alone is not sufficient.
   must not be described as an idle conversation or another competing status.
   Private CLI cards are edited in place as replies arrive, preserving the
   original message ID and avoiding extra unread messages from card movement.
+  After a Worker restart, resume editing a persisted private card when the
+  terminal still has an active turn. Remove the card on confirmed idle or when
+  its terminal binding is gone.
 - Preserve `/model` buttons, effort/permission selection, reactions, quote replies,
   albums, inbound downloads, and outbound file delivery.
 - Private project Threads use one persistent composer keyboard row. It has
