@@ -17,6 +17,11 @@
 - 用户提到远程设备（例如 m4）时，先用 `ca_nodes` 查 Guardian `/nodes` 的设备清单。TUI 暂时没有 MCP 时，在 Code Anywhere 服务器运行 `ca nodes`；用 `ca nodes <设备名或 ID>` 查实时连接。名称和 ID 以查询为准。
 - 分开说明设备是否登记、Agent 是否可达，以及当前会话是否有文件或命令权限。Node Agent 可以通过出站 HTTPS 回连，旧 SSH 不通不代表 Agent 离线。发现与状态查询只提供设备信息；执行仍使用已有项目授权或已配置的可信设备工具。
 
+## V2 设计系统资源
+
+- Code Anywhere V2 提供只读 `ca_design` 目录。涉及界面、演示文稿或品牌设计时，先用 `list_design_systems` 发现已登记资源，再按需用 `list_design_resources`、`read_design_resource` 读取指南、tokens、原型和原始素材；TUI 没有 MCP 时用 `ca design list/resources/read`。
+- 资源可发现不等于所有项目都要套同一风格。遵从当前项目的设计与用户决定，设计交付包保持只读；历史页面规格不代表当前业务接口，在线引用不等于已导出的完整组件库。普通对话不加载整套设计正文。
+
 ## 单一渠道闭环（2026-12-21 用户要求）
 
 - 用户在哪个渠道发起任务，默认就在同一渠道完成操作、必要确认和结果回报；WebUI 任务优先在 WebUI 内闭环，不默认让用户跳到 Telegram、终端或其他聊天渠道。

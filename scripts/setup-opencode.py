@@ -16,9 +16,13 @@ from pathlib import Path
 import platform
 import secrets
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.design_systems import install_opencode as install_design_systems
 
 VERSION = "2.5.1"
 RELEASES = {
@@ -66,6 +70,7 @@ def configure(root: Path, workspace: Path, binary: Path, port: int, key: str, ba
                 "ca_nodes": {"type": "local", "command": [str(discovery)], "codemode": False},
             }},
         }, indent=2) + "\n")
+        install_design_systems(config)
     tool_path = os.environ.get("PATH", os.defpath)
     if "\n" in tool_path or "\r" in tool_path:
         raise ValueError("Invalid tool PATH")

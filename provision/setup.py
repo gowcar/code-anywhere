@@ -34,9 +34,11 @@ MCP_CMD = str(REPO / "scripts" / "session-mcp")
 BROWSER_MCP_CMD = str(REPO / "scripts" / "browser-mcp")
 VISION_MCP_CMD = str(REPO / "scripts" / "vision-mcp")
 NODE_DISCOVERY_MCP_CMD = str(REPO / "scripts" / "node-discovery")
+DESIGN_SYSTEM_MCP_CMD = str(REPO / "scripts" / "design-system")
 USER_MCP_SERVERS = (
     ("local-sessions", MCP_CMD), ("browser", BROWSER_MCP_CMD),
     ("vision", VISION_MCP_CMD), ("ca_nodes", NODE_DISCOVERY_MCP_CMD),
+    ("ca_design", DESIGN_SYSTEM_MCP_CMD),
 )
 PLAYWRIGHT_MCP = HOME / ".local" / "share" / "code-anywhere" / "playwright-mcp"
 PLAYWRIGHT_MCP_VERSION = "0.0.83"
@@ -1008,12 +1010,12 @@ def uninstall() -> None:
         ok("已从 ~/.claude/settings.json 移除 code-anywhere 的 hooks（其他设置不动）")
     for name, command in USER_MCP_SERVERS:
         claude = run([which("claude"), "mcp", "get", name]) if which("claude") else None
-        if claude and claude.returncode == 0 and (name != "ca_nodes" or command in claude.stdout):
+        if claude and claude.returncode == 0 and (name not in {"ca_nodes", "ca_design"} or command in claude.stdout):
             run([which("claude"), "mcp", "remove", "--scope", "user", name])
             ok(f"已从 Claude 注销 MCP：{name}")
         config = HOME / ".codex" / "config.toml"
         if which("codex") and config.exists() and f"[mcp_servers.{name}]" in config.read_text():
-            if name == "ca_nodes" and command not in run([which("codex"), "mcp", "get", name]).stdout:
+            if name in {"ca_nodes", "ca_design"} and command not in run([which("codex"), "mcp", "get", name]).stdout:
                 continue
             run([which("codex"), "mcp", "remove", name])
             ok(f"已从 Codex 注销 MCP：{name}")
