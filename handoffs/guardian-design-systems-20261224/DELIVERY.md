@@ -1,5 +1,11 @@
 # Shared design-system delivery — 2026-12-24
 
+> Ownership correction, 2026-12-24: the system belongs to EI. Digital Buddy is a
+> consumer. The original product-named registration and user wording below were
+> incorrect and are superseded by the current resource guide. Shared knowledge
+> lives in the existing private EI KB, not in a Buddy or Code Anywhere copy. The
+> 266 indexed source resources are application references, not 266 generic EI components.
+
 Code Anywhere V2 now advertises registered design systems through the shared
 OpenCode instruction configuration and provides the read-only `ca_design` MCP.
 Web, TUI and Telegram use this same native configuration. Implementation

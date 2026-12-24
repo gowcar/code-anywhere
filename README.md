@@ -56,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.s
 
 它会问你需要的东西，然后帮你配好。
 
-**复用设计系统**：V2 可在 Web、TUI、Telegram 共用已登记的设计资源。对话中可说“请采用 DigitalBuddy 设计系统的风格，先查指南和 tokens”；可用资源通过 `ca design list` 查询，接入方式见[设计系统资源](docs/DESIGN-SYSTEMS.md)。
+**复用设计系统**：V2 可在 Web、TUI、Telegram 发现已登记的 **EI 设计系统**及其知识库权威入口。Digital Buddy 是使用方，其产品素材单列为应用实例。对话中可说“请按 EI 设计系统设计这个页面”；可用资源通过 `ca design list` 查询，接入方式见[设计系统资源](docs/DESIGN-SYSTEMS.md)。
 
 ## 日常怎么用
 

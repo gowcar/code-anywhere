@@ -21,6 +21,7 @@
 
 - Code Anywhere V2 提供只读 `ca_design` 目录。涉及界面、演示文稿或品牌设计时，先用 `list_design_systems` 发现已登记资源，再按需用 `list_design_resources`、`read_design_resource` 读取指南、tokens、原型和原始素材；TUI 没有 MCP 时用 `ca design list/resources/read`。
 - 资源可发现不等于所有项目都要套同一风格。遵从当前项目的设计与用户决定，设计交付包保持只读；历史页面规格不代表当前业务接口，在线引用不等于已导出的完整组件库。普通对话不加载整套设计正文。
+- 设计系统归属按权威主库记录，不用使用方产品名替代。EI 设计系统的共用知识归既有 EI 知识库；Digital Buddy 是使用方，其头像、品牌包和页面仅作应用实例。项目只保留接入与引用，KB 正文读取仍遵守已有授权。
 
 ## 单一渠道闭环（2026-12-21 用户要求）
 

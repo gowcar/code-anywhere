@@ -3,6 +3,17 @@
 This Code Anywhere V2 deployment has a shared, read-only design resource catalog.
 Registered systems: {{SYSTEMS}}.
 
+Authoritative knowledge entries (references only):
+{{AUTHORITIES}}
+
+Use the system owner's name, not the name of a consuming application. For the
+EI design system, Digital Buddy is a consumer. Its original export labels,
+avatars, brand examples and product screens do not rename or define the shared
+system. Shared EI design knowledge belongs in the existing EI knowledge base;
+Code Anywhere maintains integration and references, not a parallel design KB.
+Reading a KB body still follows the project's existing KB access authorization;
+catalog registration does not enable a project binding or load other topics.
+
 All OpenCode channels (Web, TUI and Telegram) share this server configuration.
 For UI, slides, visual identity or brand tasks, discover resources with
 `ca_design` → `list_design_systems`, then `list_design_resources` and
