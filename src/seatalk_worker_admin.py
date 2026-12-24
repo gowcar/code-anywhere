@@ -200,7 +200,9 @@ def _message_path(wid: str, typ: str, cid: str) -> str:
 def _message_line(item: dict) -> str:
     sender = str(item.get("sender") or "未知成员").replace("\n", " ")[:70]
     body = str(item.get("text") or "[内容不可用]")
-    body = re.sub(r"[\x00-\x1f\x7f]+", " ", body).strip()[:280]
+    body = re.sub(r"[\x00-\x1f\x7f]+", " ", body).strip()
+    if len(body) > 280:
+        body = body[:280] + "…"
     thread = " · Thread 回复" if item.get("threadId") else ""
     return f"{_time(item.get('sentAt'))} · {sender}{thread}\n{body}"
 
@@ -239,12 +241,13 @@ async def _conversation_history(wid: str, typ: str, cid: str, page: int,
                                   cursors + (history_page["nextBefore"],))))
     if nav:
         rows.append(nav)
-    rows.append([_button("总结摘要（最近消息）", ("summary", wid, typ, cid, page))])
+    rows.append([_button("总结摘要（最近消息）", ("summary", wid, typ, cid, page, cursors))])
     rows.append([_button("返回会话列表", ("sessions", wid, page))])
     return "\n\n".join(lines), _keyboard(rows)
 
 
-async def _summary(wid: str, typ: str, cid: str, page: int):
+async def _summary(wid: str, typ: str, cid: str, page: int,
+                   cursors: tuple[str | None, ...] = (None,)):
     from src.seatalk_conversation_summary import summarize
     path = _message_path(wid, typ, cid)
     history_page = await _get(path + "/messages?limit=30")
@@ -257,7 +260,7 @@ async def _summary(wid: str, typ: str, cid: str, page: int):
     if coverage:
         lines.append(coverage)
     return "\n\n".join(lines), _keyboard([
-        [_button("返回会话历史", ("history", wid, typ, cid, page, (None,)))],
+        [_button("返回会话历史", ("history", wid, typ, cid, page, cursors))],
         [_button("返回会话列表", ("sessions", wid, page))]])
 
 

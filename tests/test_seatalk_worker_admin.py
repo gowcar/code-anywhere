@@ -166,14 +166,19 @@ class SeatalkWorkerAdminTests(unittest.TestCase):
             actions = [admin._actions[button.callback_data[3:]][1]
                        for row in buttons.inline_keyboard for button in row]
             earlier = next(action for action in actions if action[0] == "history")
-            older, _ = asyncio.run(admin._render(earlier))
+            older, older_buttons = asyncio.run(admin._render(earlier))
             self.assertIn("older page", older)
+            older_actions = [admin._actions[button.callback_data[3:]][1]
+                             for row in older_buttons.inline_keyboard for button in row]
+            summarize = next(action for action in older_actions if action[0] == "summary")
             with patch("src.seatalk_conversation_summary.summarize", return_value="讨论了计划，尚待确认。") as model:
-                summary, _ = asyncio.run(admin._summary("worker-1", "group", "44", 0))
+                summary, summary_buttons = asyncio.run(admin._render(summarize))
             model.assert_called_once()
             self.assertIn("讨论了计划，尚待确认。", summary)
             self.assertIn("最近 1 条", summary)
             self.assertIn("历史覆盖未证实完整", summary)
+            back = admin._actions[summary_buttons.inline_keyboard[0][0].callback_data[3:]][1]
+            self.assertEqual(back, earlier)
         self.assertTrue(any("?before=1000.0000000000000001" in path for path in paths))
         self.assertTrue(any("/messages?limit=30" in path for path in paths))
 
