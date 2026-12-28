@@ -72,4 +72,3 @@ class FilterTests(unittest.TestCase):
             self.assertEqual(len(result["files"]), 2)
             self.assertEqual([e.get("path") for e in result["events"]], ["/request", None])
             self.assertNotIn("private-", json.dumps(result))
-
