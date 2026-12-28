@@ -51,8 +51,8 @@ RELAY_WEBSOCKIFY = os.getenv("BROWSER_HELP_WEBSOCKIFY", "")     # 起 noVNC 的�
 RELAY_RESTORE = os.getenv("BROWSER_HELP_RESTORE", "")
 
 IS_MAC = sys.platform == "darwin"
-# macOS 没有 Xvfb：槽位直接在桌面上开有界面的 Chrome。公共隧道模式下
-# 通过 CDP 单独共享浏览器标签页，不再转发整个桌面或要求 Mac 登录密码。
+# macOS 没有 Xvfb：槽位直接在桌面上开有界面的 Chrome，远程查看转发系统自带的“屏幕共享”（整个桌面，
+# 连接时输入 Mac 登录密码）。用的时候才开隧道、用完就关（2026-10-24 用户确认可接受）
 MAC_SCREEN_SHARING_PORT = 5900
 # Retina 屏原样推过去画面太大（3360×2100），远程查看期间临时切到不缩放的低分辨率，结束后恢复（需 displayplacer）
 MAC_VIEW_RES = os.getenv("BROWSER_MAC_VIEW_RES", "1440x900")
@@ -705,7 +705,7 @@ def view_mode() -> str | None:
         return "relay"
     if RELAY_PUBLIC_URL and RELAY_LISTEN and RELAY_WEBSOCKIFY:
         return "direct"
-    if (_cloudflared() or _which("ssh")) and (IS_MAC or (_public_websockify_cmd() and _novnc_web())):
+    if _public_websockify_cmd() and _novnc_web() and (_cloudflared() or _which("ssh")):
         return "public"
     return None
 
@@ -876,32 +876,8 @@ async def _mac_restore_resolution(config: str) -> None:
 
 
 async def _open_view(item: dict, slot: int) -> str:
-    """起当前平台的远程查看器并提供手机可访问的地址。进程记在 item["procs"]。"""
+    """起 VNC 并把它送到手机能打开的地址，返回 noVNC 网页地址（不含参数）。进程记在 item["procs"]。"""
     mode = view_mode()
-    if IS_MAC and mode == "public":
-        # 浏览器内的 CDP 截屏与输入转发，公开隧道只暴露带随机路径的单页查看器。
-        # Chrome 本身仍在本机桌面运行，用户只看见当前标签页。
-        token = secrets.token_urlsafe(24)
-        item["view_kind"] = "browser"
-        item["view_token"] = token
-        viewer = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "src.browser_view", "--listen-port", str(view_port(slot)),
-            "--cdp-port", str(cdp_port(slot)), "--token", token,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        item["procs"].append(viewer)
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=1), trust_env=False) as http:
-            for _ in range(30):
-                if viewer.returncode is not None:
-                    raise RuntimeError("浏览器单页查看器启动失败")
-                try:
-                    async with http.get(f"http://127.0.0.1:{view_port(slot)}/{token}/") as response:
-                        if response.status == 200:
-                            break
-                except (aiohttp.ClientError, asyncio.TimeoutError):
-                    await asyncio.sleep(0.1)
-            else:
-                raise RuntimeError("浏览器单页查看器没有就绪")
-        return await _public_tunnel(item, view_port(slot))
     if IS_MAC:   # 系统屏幕共享已经在 5900 上，不需要另起 VNC；一次性密码换成 Mac 登录密码
         target = MAC_SCREEN_SHARING_PORT
         vnc = None
@@ -949,12 +925,8 @@ async def _start_item(kind: str, slot: int, topic: int, reason: str, **extra) ->
     _help[help_id] = item
     try:
         base = await _open_view(item, slot)
-        if item.get("view_kind") == "browser":
-            url = f"{base.rstrip('/')}/{item['view_token']}/"
-            mac_note = "\n页面只显示浏览器标签页，无需 Mac 登录密码。"
-        else:
-            url = f"{base.rstrip('/')}/vnc.html?autoconnect=1&resize=scale" + ("" if IS_MAC else f"&password={item['password']}")
-            mac_note = "\n连接时输入这台 Mac 的登录密码（看到的是整个桌面，浏览器在桌面上）。" if IS_MAC else ""
+        url = f"{base.rstrip('/')}/vnc.html?autoconnect=1&resize=scale" + ("" if IS_MAC else f"&password={item['password']}")
+        mac_note = "\n连接时输入这台 Mac 的登录密码（看到的是整个桌面，浏览器在桌面上）。" if IS_MAC else ""
         minutes = HELP_TIMEOUT // 60
         if kind == "help":
             gate(slot).clear()
