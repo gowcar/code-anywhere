@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from src.node_agent import diagnostic_filter, diagnostics
+from src.node_agent import diagnostic_filter, diagnostics, project_access
 from src.node_agent.registry import private_json
 
 
@@ -18,37 +18,37 @@ class DiagnosticGrantTests(unittest.IsolatedAsyncioTestCase):
             private_json(path, {"version": 1, "grants": [record]})
             active = {"cwd": workspace, "topic_id": 17, "tmux_pane": "%7", "backend": "codex", "session_id": "old"}
             with patch.object(diagnostics, "GRANTS_FILE", path), \
-                 patch.object(diagnostics.procinfo, "cwd", return_value=workspace), \
-                 patch.object(diagnostics.procinfo, "start_token", return_value="before") as start, \
-                 patch.object(diagnostics, "caller_processes", return_value=[("101", "before")]) as caller, \
-                 patch.object(diagnostics, "_http", AsyncMock(return_value={"sessions": [active]})), \
-                 patch.object(diagnostics.backends, "pane_processes", AsyncMock(return_value=["101"])) as pane, \
-                 patch.object(diagnostics.backends, "codex_transcript", AsyncMock(return_value=("old", "/old"))) as native:
-                grant, session = await diagnostics._caller_grant()
+                 patch.object(project_access.procinfo, "cwd", return_value=workspace), \
+                 patch.object(project_access.procinfo, "start_token", return_value="before") as start, \
+                 patch.object(project_access, "caller_processes", return_value=[("101", "before")]) as caller, \
+                 patch.object(project_access, "_http", AsyncMock(return_value={"sessions": [active]})), \
+                 patch.object(project_access.backends, "pane_processes", AsyncMock(return_value=["101"])) as pane, \
+                 patch.object(project_access.backends, "codex_transcript", AsyncMock(return_value=("old", "/old"))) as native:
+                grant, session = await project_access.caller_grant(diagnostics._grant_for)
                 self.assertEqual((grant.topic_id, session), (17, "old"))
                 native.return_value = ("new", "/new")
                 with self.assertRaises(PermissionError):
-                    await diagnostics._caller_grant()  # stale watcher is not enough
+                    await project_access.caller_grant(diagnostics._grant_for)  # stale watcher is not enough
                 active["session_id"] = "new"
-                self.assertEqual(await diagnostics._caller_grant(), (grant, "new"))
+                self.assertEqual(await project_access.caller_grant(diagnostics._grant_for), (grant, "new"))
                 active.update(tmux_pane="%8", session_id="resumed")
                 native.return_value = ("resumed", "/resumed")
                 caller.return_value = [("102", "after")]
                 start.return_value, pane.return_value = "after", ["102"]
-                self.assertEqual(await diagnostics._caller_grant(), (grant, "resumed"))
+                self.assertEqual(await project_access.caller_grant(diagnostics._grant_for), (grant, "resumed"))
                 pane.return_value = ["88"]
                 with self.assertRaises(PermissionError):
-                    await diagnostics._caller_grant()
+                    await project_access.caller_grant(diagnostics._grant_for)
                 pane.return_value, active["topic_id"] = ["102"], 18
                 with self.assertRaises(PermissionError):
-                    await diagnostics._caller_grant()
+                    await project_access.caller_grant(diagnostics._grant_for)
 
     async def test_missing_grant_does_not_contact_runtime_or_node(self):
         with tempfile.TemporaryDirectory() as root, \
              patch.object(diagnostics, "GRANTS_FILE", Path(root) / "missing.json"), \
-             patch.object(diagnostics, "caller_processes", return_value=[("123", "before")]), \
-             patch.object(diagnostics.procinfo, "cwd", return_value=root), \
-             patch.object(diagnostics, "_http", AsyncMock()) as http, \
+             patch.object(project_access, "caller_processes", return_value=[("123", "before")]), \
+             patch.object(project_access.procinfo, "cwd", return_value=root), \
+             patch.object(project_access, "_http", AsyncMock()) as http, \
              patch.object(diagnostics, "_read_node", AsyncMock()) as node:
             with self.assertRaises(PermissionError):
                 await diagnostics.read_project_logs()

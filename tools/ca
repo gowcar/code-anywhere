@@ -7,6 +7,8 @@
 #   ca logs        实时看服务日志（Ctrl+C 退出）
 #   ca nodes [设备] 查看 V2 节点清单，或按名称 / ID 检查连接
 #   ca node-logs [起止时间] 读取当前项目获准的远程诊断日志
+#   ca node-shell --cwd 远程目录 '命令' 在当前项目获准的设备执行命令
+#   ca node-job 任务ID [--cursor 游标] 查询当前项目的远程任务和输出
 #   ca design ...  查看和读取已登记的设计系统资源
 #   ca restart     重启服务
 #   ca uninstall   卸载（只删 code-anywhere 自己装的东西）
@@ -52,6 +54,9 @@ case "${1:-help}" in
     shift; exec "${REPO}/scripts/node-discovery" --json "$@" ;;
   node-logs)
     shift; exec "${REPO}/scripts/node-discovery" --project-logs "$@" ;;
+  node-shell|node-job)
+    cd "${REPO}"
+    exec .venv/bin/python -m src.node_agent.project_execution "$@" ;;
   design)
     shift; exec "${REPO}/scripts/design-system" "${@:-list}" ;;
   logs)
@@ -71,5 +76,5 @@ case "${1:-help}" in
   version|-v|--version)
     git -C "${REPO}" log -1 --format='%h (%cd)' --date=short ;;
   help|-h|--help|*)
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '/^# ca ——/,/^set -/s/^# \{0,1\}//p' "$0" ;;
 esac

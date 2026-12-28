@@ -68,6 +68,21 @@ the fixed renderer and connection diagnostics, with chat content and identifiers
 excluded. Removing an entry revokes that project's reader without restarting
 Codex or the Node Agent.
 
+An existing Trusted Full shell authorization can also be attached to a single
+Runtime project and Telegram topic. Add an explicit entry to the owner-only
+`~/.config/code-anywhere/node-execution.json` with `version` set to 1 and a
+`grants` array. Each entry contains the canonical absolute `workspace`,
+`topic_id`, `node_id`, and the existing Node Agent grant's `project_id`. The
+device must still be in Trusted Full mode and the named grant must remain enabled
+with shell access. Diagnostic grants are configured separately.
+
+From the currently bound Codex process, run `ca node-shell --cwd /tmp 'pwd'`
+and pass the returned ID to `ca node-job JOB_ID`. For additional output, use
+`--cursor` with the response's `next_cursor`. Both commands use the live topic
+binding and work after a normal session rotation, including polling jobs started
+before the rotation. Existing Codex processes can use the installed CLI as soon
+as it is updated. Remove the execution entry to revoke the CLI's access.
+
 `/nodes` reports **连接不可达 · 设备状态未知** when its current transport fails;
 that is not evidence the computer is powered off. Installing MCP tools, pairing a
 device and having a live connection are distinct states, checked independently.

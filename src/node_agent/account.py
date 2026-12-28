@@ -11,11 +11,11 @@ class AccountNodes:
     def __init__(self, registry=None):
         self.registry = registry or NodeRegistry()
 
-    def configuration(self, node_id):
+    def configuration(self, node_id, *, project_id=None):
         node = self.registry.get(node_id)
         if not node or node.get('execution_mode') != 'trusted_full':
             raise PermissionError('This device is not enabled for account-wide Trusted Full access')
-        for item in inventory(self.registry.grants):
+        for item in inventory(self.registry.grants, project_id):
             if item['node_id'] != node_id or not item['enabled']:
                 continue
             doc = load_config(item['proxy_config'])
@@ -24,8 +24,8 @@ class AccountNodes:
                 return item['proxy_config'], doc
         raise PermissionError('No enabled, current device access is available')
 
-    async def call(self, node_id, method, params=None):
-        path, doc = self.configuration(node_id)
+    async def call(self, node_id, method, params=None, *, project_id=None):
+        path, doc = self.configuration(node_id, project_id=project_id)
         connection = NodeConnection(path)
         try:
             info = await connection.call('node.info')
