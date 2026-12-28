@@ -13,18 +13,19 @@ from aiohttp import WSMsgType, web
 
 
 HTML = r"""<!doctype html>
-<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>共享浏览器</title>
 <style>
-body{margin:0;background:#15191e;color:#fff;font:15px system-ui}header,footer{display:flex;gap:7px;padding:8px;align-items:center}header{flex-wrap:wrap}button,select,input{font:inherit;padding:8px;border:0;border-radius:5px}button{background:#3468ad;color:white}select{flex:1;min-width:160px}main{overflow:auto;text-align:center;background:#333}img{display:block;width:100%;height:auto;touch-action:manipulation}footer{position:sticky;bottom:0;background:#15191e;flex-wrap:wrap}input{flex:1;min-width:120px}#status{font-size:12px;color:#ddd}#screen{max-width:1280px;margin:auto}
+body{margin:0;background:#15191e;color:#fff;font:15px system-ui}header,footer{display:flex;gap:7px;padding:8px;align-items:center}header{flex-wrap:wrap}button,select,input{font:inherit;padding:8px;border:0;border-radius:5px}button{background:#3468ad;color:white}select{flex:1;min-width:160px}main{overflow:auto;background:#333}img{display:block;width:1100px;max-width:none;height:auto;touch-action:pan-x pan-y}footer{position:sticky;bottom:0;background:#15191e;flex-wrap:wrap}input{flex:1;min-width:120px}#status{font-size:12px;color:#ddd}#screen{width:max-content}
 </style>
 <header><select id="tabs" aria-label="浏览器标签页"></select><button id="refresh">刷新标签页</button><span id="status">连接中…</span></header>
 <main><div id="screen"><img id="frame" alt="浏览器页面"></div></main>
 <footer><input id="text" type="text" autocomplete="off" placeholder="向当前输入框输入文字"><button id="send">输入</button><button id="tab">Tab</button><button id="enter">Enter</button><button id="back">⌫</button><button id="scroll">向下滚动</button></footer>
 <script>
 const ws=new WebSocket(location.href.replace(/^http/,'ws').replace(/\/?$/, '/ws'));
-const frame=document.getElementById('frame'), tabs=document.getElementById('tabs'), status=document.getElementById('status');
-let width=1280,height=800;
+const frame=document.getElementById('frame'), tabs=document.getElementById('tabs'), status=document.getElementById('status'), main=document.querySelector('main');
+let width=1280,height=800,positioned=false;
+frame.onload=()=>{if(!positioned){main.scrollLeft=(frame.clientWidth-main.clientWidth)/2;positioned=true}};
 const send=x=>{if(ws.readyState===1)ws.send(JSON.stringify(x))};
 ws.onopen=()=>{status.textContent='已连接';send({type:'tabs'})};
 ws.onclose=()=>status.textContent='连接已结束';
