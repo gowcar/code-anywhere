@@ -235,7 +235,7 @@ class NodeRelayTests(unittest.IsolatedAsyncioTestCase):
         registry = NodeRegistry(self.root / 'registry.json', self.grants)
         private_json(registry.path, {'version': 1, 'nodes': {}, 'labels': {'test-mac': 'm4'}})
         discovery = build_discovery(Provisioner(registry))
-        self.assertEqual(set(discovery.tools), {'list_nodes', 'node_status'})
+        self.assertEqual(set(discovery.tools), {'list_nodes', 'node_status', 'node_logs'})
         for tool in discovery.tools.values():
             self.assertTrue(tool['spec']['annotations']['readOnlyHint'])
         devices = await discovery.tools['list_nodes']['fn']()

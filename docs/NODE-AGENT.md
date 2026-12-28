@@ -51,6 +51,23 @@ revisions. Project-isolated devices require their own project binding.
 Discovery tools expose device names, IDs, configured execution modes and
 connection status. File and command authorization stays with the execution tools.
 
+Runtime projects with an explicit diagnostic grant can use `ca node-logs`
+or `ca_nodes.node_logs`. This reader returns file metadata with no arguments
+and filtered diagnostic events for an ISO timestamp range of up to two hours.
+It checks the caller's live Codex process, current native session and bound
+Telegram topic on every call. The grant follows that project and topic through
+normal Codex session rotation.
+
+Store authorized entries in the owner-only
+`~/.config/code-anywhere/node-diagnostics.json` with `version` set to 1 and a
+`grants` array. Each entry specifies an absolute canonical `workspace`,
+`topic_id`, `node_id`, `profile` (`seatalk-desktop`) and an absolute remote
+`directory` for SeaTalk Buddy's diagnostic logs. The reader uses the device's
+existing Trusted Full authorization and verifies its revision. It presents only
+the fixed renderer and connection diagnostics, with chat content and identifiers
+excluded. Removing an entry revokes that project's reader without restarting
+Codex or the Node Agent.
+
 `/nodes` reports **连接不可达 · 设备状态未知** when its current transport fails;
 that is not evidence the computer is powered off. Installing MCP tools, pairing a
 device and having a live connection are distinct states, checked independently.

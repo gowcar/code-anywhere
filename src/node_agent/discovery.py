@@ -55,16 +55,34 @@ def build_mcp(provisioner=None):
         """Check a registered Node Agent by device name or ID. An unavailable connection does not establish whether the device is powered on."""
         return await device_status(provisioner, name)
 
+    @mcp.tool(read_only=True)
+    async def node_logs(start: str = "", end: str = "") -> dict:
+        """Read filtered diagnostics for the caller's explicitly authorized project and node. Omit times to check file availability only."""
+        from .diagnostics import read_project_logs
+        return await read_project_logs(start, end)
+
     return mcp
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--json', nargs='?', const='', metavar='NAME_OR_ID',
-                        help='List devices, or check one device, as JSON')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--json', nargs='?', const='', metavar='NAME_OR_ID',
+                      help='List devices, or check one device, as JSON')
+    mode.add_argument('--project-logs', nargs='*', metavar='ISO_TIME',
+                      help='Read allowlisted remote diagnostics for the current project')
     args = parser.parse_args()
     provisioner = Provisioner()
-    if args.json is None:
+    if args.project_logs is not None:
+        from .diagnostics import read_project_logs
+        if len(args.project_logs) not in (0, 2):
+            parser.error('Supply zero or two ISO timestamps')
+        try:
+            result = asyncio.run(read_project_logs(*args.project_logs))
+        except (OSError, RuntimeError, ValueError) as error:
+            parser.exit(1, f'{error}\n')
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.json is None:
         build_mcp(provisioner).run()
     else:
         result = (asyncio.run(device_status(provisioner, args.json)) if args.json

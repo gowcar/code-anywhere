@@ -16,6 +16,7 @@
 
 - 用户提到远程设备（例如 m4）时，先用 `ca_nodes` 查 Guardian `/nodes` 的设备清单。TUI 暂时没有 MCP 时，在 Code Anywhere 服务器运行 `ca nodes`；用 `ca nodes <设备名或 ID>` 查实时连接。名称和 ID 以查询为准。
 - 分开说明设备是否登记、Agent 是否可达，以及当前会话是否有文件或命令权限。Node Agent 可以通过出站 HTTPS 回连，旧 SSH 不通不代表 Agent 离线。发现与状态查询只提供设备信息；执行仍使用已有项目授权或已配置的可信设备工具。
+- 对已有项目授权的远程诊断日志，使用 `ca_nodes.node_logs` 或 `ca node-logs`；不带时间只验证文件可读，传两个带时区的 ISO 时间读取限定范围的诊断字段。该入口沿用当前项目和话题绑定，Codex 正常换新会话后仍可使用。
 
 ## V2 设计系统资源
 
