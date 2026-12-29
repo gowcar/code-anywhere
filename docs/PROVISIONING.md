@@ -25,6 +25,7 @@ cd ~/workspace/code-anywhere
 | rules | `provision/templates/global-rules.md` 写入 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md` 的标记块，不动其他内容 |
 | gitlab | 可选：令牌存 `~/.config/gitlab-token`（600）并登录 glab；创建 `~/workspace/issue-desk`（Sonnet 5 / medium / bypass） |
 | service | Linux：systemd 用户服务 + linger；macOS：launchd。PATH 按 claude/codex/node 实际位置生成，换 node 版本后重跑即可 |
+| codex-freshness | macOS：独立 launchd 任务每六小时运行 `codex update`，从新版 CLI 目录发现新模型，先经当前网关实测，再加入自定义模型目录；现有会话和默认模型不自动切换 |
 | verify | 健康检查，并可往 Telegram 发一条上线消息 |
 
 ## 注意
@@ -34,3 +35,4 @@ cd ~/workspace/code-anywhere
 - 话题与目录的绑定（`.bindings.json`）不迁移：新机器路径不同，项目首次在 claude/codex 里说话后 5 分钟内自动建话题。
 - 服务由 systemd/launchd 管理，**不要**再用 `./code-anywhere.sh start`，会起第二个实例抢消息。
 - 全局规则以仓库模板为准：要改跨 session 规则或 issue 规则，改 `provision/templates/global-rules.md` 后重跑 `./setup --only rules`。
+- Codex 自动更新状态保存在 `~/.local/share/code-anywhere/codex-freshness/status.json`，运行日志在同目录的 `launchd.log`。可用 `./setup --check --only codex-freshness` 检查定时任务；需要立即检查时运行 `.venv/bin/python -m provision.codex_freshness --force`。首次写入自定义模型目录时会创建 `.before-code-anywhere` 备份；新模型验证失败时保留原目录，下一次定时任务重试。

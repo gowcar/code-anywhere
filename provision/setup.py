@@ -803,6 +803,37 @@ def step_service():
             warn("服务没有在运行：systemctl --user status code-anywhere 查看原因")
 
 
+def step_codex_freshness():
+    """Codex 自动更新：macOS 每六小时检查 CLI 与新模型，并验证网关可用性"""
+    if not IS_MAC or not which("codex"):
+        info("仅在装有 Codex 的 macOS 开发机启用")
+        return
+    label = "com.code-anywhere.codex-freshness"
+    target = HOME / "Library" / "LaunchAgents" / f"{label}.plist"
+    log_dir = HOME / ".local" / "share" / "code-anywhere" / "codex-freshness"
+    python = REPO / ".venv" / "bin" / "python"
+    content = render("codex-freshness.plist", REPO=str(REPO), PYTHON=str(python if python.exists() else sys.executable),
+                     PATH=service_path(), LOG=str(log_dir / "launchd.log"))
+    installed = target.read_text() if target.exists() else ""
+    loaded = run(["launchctl", "print", f"gui/{os.getuid()}/{label}"]).returncode == 0
+    if installed == content and loaded:
+        ok("Codex 自动更新已启用（每六小时）")
+        return
+    warn("Codex 自动更新未启用或配置需要更新")
+    if CHECK_ONLY or not ask("安装 Codex 自动更新定时任务？"):
+        return
+    log_dir.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    if loaded:
+        run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"])
+    result = run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(target)])
+    if result.returncode:
+        warn(f"Codex 定时任务加载失败：{result.stdout.strip()[-200:]}")
+    else:
+        ok("Codex 自动更新已启用（每六小时）")
+
+
 PROVIDER_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL",
                  "OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME")
 
@@ -872,7 +903,8 @@ def step_verify():
 
 STEPS = {"deps": step_deps, "python": step_python, "config": step_config, "tools": step_tools, "auth": step_cli_auth,
          "telegram": step_telegram, "hooks": step_hooks, "mcp": step_mcp, "browser": step_browser, "rules": step_rules,
-         "issues": step_issues, "service": step_service, "models": step_models, "verify": step_verify}
+         "issues": step_issues, "service": step_service, "codex-freshness": step_codex_freshness,
+         "models": step_models, "verify": step_verify}
 
 
 def uninstall() -> None:
@@ -885,6 +917,11 @@ def uninstall() -> None:
             run(["launchctl", "bootout", f"gui/{uid}", str(plist)])
             plist.unlink()
             ok("已停止并删除常驻服务（launchd）")
+        freshness = HOME / "Library" / "LaunchAgents" / "com.code-anywhere.codex-freshness.plist"
+        if freshness.exists() and str(REPO) in freshness.read_text():
+            run(["launchctl", "bootout", f"gui/{uid}/com.code-anywhere.codex-freshness"])
+            freshness.unlink()
+            ok("已停止并删除 Codex 自动更新任务")
         data = HOME / ".local" / "share" / "code-anywhere" / "browser"
         for pid_file in data.glob("slot-*.pid") if data.exists() else []:
             with contextlib.suppress(OSError, ValueError):

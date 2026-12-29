@@ -34,6 +34,12 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(model_prefs.parse(["fable"], "claude", catalog).model, "claude-fable-5-2")
         self.assertEqual(model_prefs.parse(["gpt5.6terra"], "claude", catalog).model, "gpt-5.6-terra")
 
+    def test_new_codex_effort_from_catalog(self):
+        catalog = [{"slug": "gpt-6.3-astra", "name": "GPT-6.3-Astra",
+                    "efforts": ["low", "persistent"], "default": "low"}]
+        req = model_prefs.parse(["gpt-6.3-astra", "persistent"], "codex", catalog)
+        self.assertEqual((req.model, req.effort), ("gpt-6.3-astra", "persistent"))
+
     def test_rejections(self):
         cases = [(["foo"], "不认识"), (["claude", "gpt-6-sol"], "Codex 的模型"),
                  (["opus", "workspace"], "权限只能是"), (["gpt-5.5", "ultra"], "不可用"),

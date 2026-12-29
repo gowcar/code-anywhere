@@ -2,7 +2,7 @@
 
 ## 📍 当前位置
 
-- **2026-12-30 Codex /model 缺 6.3 🟢**：本机独立 Codex 0.172.0，npm 当前 0.180.0；`/model` 从 `src/model_prefs.py` 调 `codex debug models`，实际被 `~/.codex/config.toml` 指定的 2026-10-28 Yard 目录覆盖，只列到 6.1；旧 CLI 自带目录只到 6.2。OpenAI Codex 文档确认 `gpt-6.3-astra`，但 Yard `/v1/models` 查询返回 401，网关是否支持尚未核实。用户本次仅要求诊断，未升级或改配置。
+- **2026-12-30 Codex 自动追新 🟢**：`provision/codex_freshness.py` 已在开发机由 `com.code-anywhere.codex-freshness` 每六小时运行（launchd 已加载，首次退出码 0）；内置更新器把 CLI 0.172.0 升至 0.180.0，新模型逐个经 Yard 隔离实测后原子更新目录，原目录有备份。`/model` 目录函数已列出 `gpt-6.3-astra`、两个 6.2 模型与 persistent effort；状态见 `~/.local/share/code-anywhere/codex-freshness/status.json`，操作说明见 `docs/PROVISIONING.md`。相关 21 项测试通过；全量 306 项有两项既有 `test_agent_sessions` 失败（macOS `/var` 与 `/private/var` 路径及会话 ID），与本次修改无关。
 - **2026-12-29 Telegram 投递误报 🟡**：12:10:33 用户消息“这都是咋了”已进入 Codex 当前 rollout，但 bot 在 12:10:48 报“会话没收到”；12:13:41 watcher 才从旧会话 `01a09fc5` 重绑到当前 `01a2bf58`。`src/backends.py:codex_transcript` 的旧日志绑定是首要线索；待修复、测试并确认回复转发时机。另 Claude 会话报组织禁用订阅访问，本机 bridge `/health` 为 200，属独立鉴权问题。
 - **2026-12-28 Suunto 接入 🟢**：runner-coach 项目级 MCP 配置已提交到该仓库 `main`（`421da7a`，`.codex/config.toml`）；Codex OAuth 完成，`codex mcp list` 显示 `suunto` 为 `Auth=OAuth`。原 runner-coach Codex 会话在同一原生会话 ID 下重载，项目权限持久设为 `full`，模型和 Suunto 工具均已正常调用。接入过程要点：`codex mcp login --no-browser` 不监听回环端口，授权后的完整回调 URL 要粘回等待中的 CLI；回调页打不开不表示授权失败。
 - **76 节课下发 🟡**：用户明确授权把现有 76 节课原样同步到 Suunto，已通知 runner-coach，不要再重复询问是否继续。Suunto MCP 当前可读账号、设备和现有计划；其写入工具仅见 Suunto Coach 模板的草案、确认和激活，不能直接导入任意自定义单课。runner-coach 正调查 TrainingPeaks 合作链路；已向用户发出共享浏览器登录/注册请求，**截至本次交接仍待用户操作**。项目会话同时准备 `.runtime/suunto-20270328/workouts.json` 的新导入资产：非周三公路课按 1 km Lap，周三场地课保持原结构；先校验并用一节测试课验证，再批量写入与全量回读。**尚未上传 76 节，不能宣称完成。**后续详情以 runner-coach 的 `recon/PROGRESS.md` 为准，不要在本会话重复导入。
@@ -19,5 +19,6 @@
 
 ## 决策日志
 
+- **2026-12-30** 用户要求开发机 Codex 与模型列表持续自动跟进；实现为六小时检查，网关实际验证通过的新模型才进入菜单，现有会话与默认模型不自动切换。
 - **2026-12-28** 用户授权导入全部 76 节课；Suunto 官方 MCP 缺自定义导入工具时，允许继续调查 TrainingPeaks 路线，必要的第三方登录由用户本人在共享浏览器完成。
 - **2026-12-28** 用户要求撤回临时 CDP 接管页，沿用 noVNC；浏览器单独画面须基于独立显示屏再设计。

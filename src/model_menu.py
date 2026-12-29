@@ -38,7 +38,7 @@ def efforts_for(engine: str, model: str | None, catalog: list[dict]) -> list[str
     if found:
         return found
     union = {e for m in catalog for e in m["efforts"]}
-    return [e for e in ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] if e in union] \
+    return [e for e in ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] if e in union] \
         or model_prefs.CLAUDE_EFFORTS
 
 

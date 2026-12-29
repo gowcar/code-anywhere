@@ -28,7 +28,7 @@ CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 CLAUDE_PERMISSIONS = {"full": "bypass（跳过所有审批）", "default": "逐项审批（TG 弹按钮）"}
 PERMISSION_BUTTONS = {"full": "Full", "default": "逐项审批", "workspace": "工作区", "read-only": "只读"}
 CODEX_PERMISSIONS = ("full", "workspace", "read-only")
-ALL_EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+ALL_EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
 
 _catalog_cache: tuple[float, list[dict]] | None = None
 
