@@ -2,7 +2,7 @@
 
 ## 📍 当前位置
 
-- **2026-12-29 NAS 浏览器桌面重构 🟡**：用户要求按 Digital Buddy 式体验全新重构，明确否定现有整张 macOS 桌面的 noVNC 方案；在独立 worktree `feature/nas-browser-desktop-20261229` 开发，先建独立 Linux 浏览器 worker、持久 profile、同实例 MCP/手机接管，再实机验收后切换。Colima 是 Linux amd64、2 CPU、2 GiB RAM，当前约 1.3 GiB 可用；旧浏览器槽位 1 运行但无租约，切换前不得影响旧 profile。手机画面底层协议待用户澄清。
+- **2026-12-29 开发机浏览器桌面重构 🟡**：目标是 `10.0.1.188` 这台 Intel Mac（macOS 15.5），用户定名“开发机 / dev”，要求 Digital Buddy 式独立浏览器桌面、底层 noVNC，否定旧的 macOS 整桌面转发和临时 CDP 单页，并明确不要容器。Colima 测试容器与镜像已停止并删除，独立测试 profile 尚保留于本机私有目录，原有登录 profile 未动。**Mac 原生独立虚拟显示屏 🟢**：项目内 `src/native/mac_browser_display.m` + `scripts/build-mac-browser-display` 可创建 1280×800 扩展屏；实测虚拟屏 origin=(1440,-1)、主屏仍 1440×900，退出后主屏仍 1440×900。初版未显式取消镜像时曾使主屏变分辨率，已修正并验证。下一步验证 macVNC 定向捕获与输入，再固定持久 Chrome 并接 MCP/noVNC。独立 worktree `feature/nas-browser-desktop-20261229` 已建，旧浏览器槽位 1 运行但无租约，切换前保留旧入口和 profile。
 - **2026-12-29 Telegram 投递误报 🟡**：12:10:33 用户消息“这都是咋了”已进入 Codex 当前 rollout，但 bot 在 12:10:48 报“会话没收到”；12:13:41 watcher 才从旧会话 `01a09fc5` 重绑到当前 `01a2bf58`。`src/backends.py:codex_transcript` 的旧日志绑定是首要线索；待修复、测试并确认回复转发时机。另 Claude 会话报组织禁用订阅访问，本机 bridge `/health` 为 200，属独立鉴权问题。
 - **2026-12-28 Suunto 接入 🟢**：runner-coach 项目级 MCP 配置已提交到该仓库 `main`（`421da7a`，`.codex/config.toml`）；Codex OAuth 完成，`codex mcp list` 显示 `suunto` 为 `Auth=OAuth`。原 runner-coach Codex 会话在同一原生会话 ID 下重载，项目权限持久设为 `full`，模型和 Suunto 工具均已正常调用。接入过程要点：`codex mcp login --no-browser` 不监听回环端口，授权后的完整回调 URL 要粘回等待中的 CLI；回调页打不开不表示授权失败。
 - **76 节课下发 🟡**：用户明确授权把现有 76 节课原样同步到 Suunto，已通知 runner-coach，不要再重复询问是否继续。Suunto MCP 当前可读账号、设备和现有计划；其写入工具仅见 Suunto Coach 模板的草案、确认和激活，不能直接导入任意自定义单课。runner-coach 正调查 TrainingPeaks 合作链路；已向用户发出共享浏览器登录/注册请求，**截至本次交接仍待用户操作**。项目会话同时准备 `.runtime/suunto-20270328/workouts.json` 的新导入资产：非周三公路课按 1 km Lap，周三场地课保持原结构；先校验并用一节测试课验证，再批量写入与全量回读。**尚未上传 76 节，不能宣称完成。**后续详情以 runner-coach 的 `recon/PROGRESS.md` 为准，不要在本会话重复导入。
@@ -19,6 +19,6 @@
 
 ## 决策日志
 
-- **2026-12-29** 用户要求 NAS 浏览器能力全新重构，丢弃此前整桌面 noVNC 与临时 CDP 单页方案；实现路径改为独立 Linux 浏览器桌面，旧入口仅为验收前回滚保留。
+- **2026-12-29** 用户要求开发机（英文简称 dev，原名 nas）浏览器能力全新重构；选择独立浏览器桌面和底层 noVNC，目标是 Digital Buddy 的浏览器效果，并明确适配 Mac 原生实现、不要容器；旧入口仅为验收前回滚保留。
 - **2026-12-28** 用户授权导入全部 76 节课；Suunto 官方 MCP 缺自定义导入工具时，允许继续调查 TrainingPeaks 路线，必要的第三方登录由用户本人在共享浏览器完成。
 - **2026-12-28** 用户要求撤回临时 CDP 接管页，沿用 noVNC；浏览器单独画面须基于独立显示屏再设计。

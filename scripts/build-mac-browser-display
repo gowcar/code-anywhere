@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+out="${1:-$root/.build/mac-browser-display}"
+mkdir -p "$(dirname "$out")"
+clang -fobjc-arc -fblocks -O2 -framework Foundation -framework CoreGraphics \
+    "$root/src/native/mac_browser_display.m" -o "$out"
+printf '%s\n' "$out"
