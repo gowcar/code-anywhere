@@ -37,7 +37,8 @@ def codex_input(screen: str) -> str:
     body = [lines[starts[-1]].lstrip().removeprefix("›").strip()]
     for line in lines[starts[-1] + 1:]:
         stripped = line.strip()
-        if not stripped or " · " in stripped or "to queue message" in stripped or "context left" in stripped:
+        if (not stripped or SEPARATOR in stripped or " · " in stripped
+                or "to queue message" in stripped or "context left" in stripped):
             break
         body.append(stripped)
     text = "\n".join(body).strip()

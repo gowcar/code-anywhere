@@ -41,6 +41,7 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(abort.codex_running(CODEX_RUNNING))
         self.assertEqual(abort.codex_input(CODEX_RUNNING), "QUEUED-A\nQUEUED-B")  # 取最后一个 › 输入框
         self.assertEqual(abort.codex_input("› Ask Codex to do anything\n  GPT · x"), "")
+        self.assertEqual(abort.codex_input("› Ask Codex to do anything\n────────────────\n  GPT · x"), "")
         self.assertFalse(abort.codex_running("› Ask Codex to do anything"))
 
 
