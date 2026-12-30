@@ -28,6 +28,20 @@ MAX_BACKOFF = 30
 
 # 最后一次成功轮询的时间（monotonic），供诊断用
 last_success: float = 0.0
+_text_receipts: dict[int, asyncio.Event] = {}
+
+
+def _needs_durable_receipt(update) -> bool:
+    """Only ordinary text turns need the terminal outbox before TG ack."""
+    message = getattr(update, "message", None)
+    return bool(message and message.text and not message.text.startswith("/")
+                and getattr(getattr(message, "chat", None), "type", None) in {"supergroup", "private"})
+
+
+def mark_text_durable(update_id: int | None) -> None:
+    event = _text_receipts.get(update_id)
+    if event:
+        event.set()
 
 
 async def poll_forever(app, allowed_updates: list[str] | None = None) -> None:
@@ -83,8 +97,23 @@ async def poll_forever(app, allowed_updates: list[str] | None = None) -> None:
             last_success = asyncio.get_running_loop().time()
 
             for update in updates:
-                await app.update_queue.put(update)
-                offset = update.update_id + 1
+                receipt = asyncio.Event() if _needs_durable_receipt(update) else None
+                if receipt:
+                    _text_receipts[update.update_id] = receipt
+                try:
+                    await app.update_queue.put(update)
+                    if receipt:
+                        try:
+                            await asyncio.wait_for(receipt.wait(), timeout=30)
+                        except asyncio.TimeoutError:
+                            # Do not send the new offset: Telegram will resend this update.
+                            # Stable delivery IDs keep the replay from entering the CLI twice.
+                            log.warning("[polling] text update=%s not durable yet; keeping Telegram offset",
+                                        update.update_id)
+                            break
+                    offset = update.update_id + 1
+                finally:
+                    _text_receipts.pop(update.update_id, None)
 
         # 正常情况下 get_updates 自己会挂 POLL_TIMEOUT 秒，这里 sleep(0) 只是保证
         # 万一 TG 持续秒回空列表时，忙循环不会把事件循环饿死

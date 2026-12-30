@@ -1458,11 +1458,14 @@ async def _handle_quick_key(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    from src.polling import mark_text_durable
     message = update.message
     if await _handle_quick_key(update, context):
+        mark_text_durable(getattr(update, "update_id", None))
         return
     if message and message.reply_to_message and auth_check(update.effective_user.id) \
             and await _handle_issue_reason(message):
+        mark_text_durable(getattr(update, "update_id", None))
         return
     if message and message.message_thread_id:
         from src import liveness
@@ -1479,16 +1482,19 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         batch["updates"][message.message_id] = update
         batch["updated"] = time.monotonic()
         return
-    await _deliver_message(update, context)
+    if await _deliver_message(update, context):
+        mark_text_durable(getattr(update, "update_id", None))
 
 
 async def _deliver_message(update, context, album_messages=None):
     cwd = _update_cwd(update)
     if not cwd:
-        return await _handle_message(update, context, album_messages)
+        await _handle_message(update, context, album_messages)
+        return True
     async with _project_locks.setdefault(cwd, asyncio.Lock()):
         try:
             await _handle_message(update, context, album_messages)
+            return True
         except Exception:
             log.exception("[msg] delivery failed project=%s", cwd)
             stop_typing(update.message.message_thread_id or update.message.chat_id)
@@ -1498,6 +1504,7 @@ async def _deliver_message(update, context, album_messages=None):
             await update.message.reply_text(
                 "⚠️ 投递暂未完成，消息已保留并会自动重试。" if saved and saved["status"] == "pending"
                 else "⚠️ 消息投递失败，请查看 /model 和服务日志后重试。")
+            return bool(saved)
 
 
 RECEIPT_IDLE_WAIT = 15      # 空闲会话：这么久还没在会话日志里看到用户原文，就提醒
@@ -1888,6 +1895,8 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
     log.info(f"[msg] key={session_key} proj={Path(cwd).name} text={text[:80]}")
     from src import tg_delivery
     delivery = tg_delivery.remember(chat_id, message.message_id, topic_id, cwd, text)
+    from src.polling import mark_text_durable
+    mark_text_durable(getattr(update, "update_id", None))  # The local outbox now owns the turn.
     delivery_key = delivery["id"]
     if delivery["status"] == "received" or (delivery["attempts"] and delivery["next_retry"] > time.time()):
         return  # Telegram may redeliver an update; the durable outbox owns its retry.
