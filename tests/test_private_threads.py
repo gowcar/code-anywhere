@@ -1,7 +1,9 @@
 """私聊 Thread 模式：私聊里带 message_thread_id 的消息按 Thread 路由，与群组话题一致。"""
 import unittest
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from src import bot
 
@@ -12,6 +14,13 @@ def update(chat_type, thread_id, chat_id=42):
 
 
 class RoutingTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        for p in (patch('src.tg_delivery.DB_PATH', Path(temp.name) / 'delivery.sqlite3'),
+                  patch.object(bot, '_confirm_delivery', AsyncMock())):
+            p.start(); self.addCleanup(p.stop)
+
     def test_all_messages_never_routes_to_last_project_in_thread_mode(self):
         with patch.object(bot.config, "CHAT_ID", 42), patch.object(bot.state, "get_cwd", return_value="/w/last"):
             self.assertIsNone(bot._update_cwd(update("private", None)))
@@ -86,10 +95,11 @@ class RoutingTests(unittest.TestCase):
     def test_reply_quote_only_when_session_idle(self):
         import asyncio
         from unittest.mock import AsyncMock
-        for screen, quoted in (("› Ask Codex to do anything", True), ("◦ Working (16s • esc to interrupt)", False)):
+        for number, (screen, quoted) in enumerate((("› Ask Codex to do anything", True),
+                                                    ("◦ Working (16s • esc to interrupt)", False)), 9):
             msg = SimpleNamespace(message_thread_id=4704, chat_id=42, chat=SimpleNamespace(type="private"), text="新问题",
                                   caption=None, photo=None, document=None, video=None, video_note=None, audio=None,
-                                  voice=None, sticker=None, reply_to_message=None, reply_text=AsyncMock(), message_id=9)
+                                  voice=None, sticker=None, reply_to_message=None, reply_text=AsyncMock(), message_id=number)
             upd = SimpleNamespace(effective_user=SimpleNamespace(id=1), message=msg, effective_message=msg)
             with patch.object(bot.config, "CHAT_ID", 42), patch.object(bot, "auth_check", return_value=True), \
                  patch.object(bot.projects, "get_path", return_value="/w/buddy"), \

@@ -161,7 +161,7 @@ class SessionToolsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['status'], 'received')
         self.assertEqual(result['session_id'], 'project:4703')
         self.assertEqual(result['resolved_session_id'], live['session_id'])
-        wake.assert_awaited_once_with(self.tmp.name, 123, 4703)
+        wake.assert_awaited_once_with(str(Path(self.tmp.name).resolve()), 123, 4703)
         write.assert_awaited_once()
 
     async def test_replaced_target_not_sent(self):

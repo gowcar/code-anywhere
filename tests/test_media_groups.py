@@ -1,4 +1,6 @@
 import asyncio
+from pathlib import Path
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -19,6 +21,8 @@ def update(mid, caption=None, group='album', topic=206):
 
 class AlbumTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.tasks = []
         def create_task(coro, **kwargs):
             task = asyncio.create_task(coro); self.tasks.append(task); return task
@@ -37,6 +41,8 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
                    patch.object(bot, '_download_attachment', self.download),
                    patch.object(bot, '_find_pane_for_project', AsyncMock(return_value='%1')),
                    patch.object(bot, '_inject_tmux', self.inject),
+                   patch('src.tg_delivery.DB_PATH', Path(self.temp.name) / 'delivery.sqlite3'),
+                   patch.object(bot, '_confirm_delivery', AsyncMock()),
                    patch.object(bot, 'start_typing'),
                    patch('src.api_server.mark_tg_input'),
                    patch('src.api_server.mark_tg_reply_target'),
@@ -56,7 +62,9 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
         await bot.handle_message(first, self.context)
         await bot.handle_message(second, self.context)
         await asyncio.gather(*self.tasks)
-        self.inject.assert_awaited_once_with('%1', '@.attachments/1.jpg\n@.attachments/2.jpg\n这是手机端看到的')
+        self.inject.assert_awaited_once()
+        self.assertTrue(self.inject.await_args.args[1].startswith(
+            '@.attachments/1.jpg\n@.attachments/2.jpg\n这是手机端看到的'))
         self.assertEqual(self.download.await_count, 2)
         first.message.reply_text.assert_awaited_once()
         second.message.reply_text.assert_not_awaited()
@@ -66,7 +74,8 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
         await bot.handle_message(update(2, 'B', topic=206), self.context)
         await asyncio.gather(*self.tasks)
         self.assertEqual(self.inject.await_count, 2)
-        self.assertEqual({c.args[1] for c in self.inject.call_args_list},
+        self.assertEqual({c.args[1].split('\n\n[code-anywhere delivery ', 1)[0]
+                          for c in self.inject.call_args_list},
                          {'@.attachments/1.jpg\nA', '@.attachments/2.jpg\nB'})
 
     async def test_download_failure_does_not_inject_partial_album(self):
@@ -80,7 +89,8 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_single_photo_unchanged_no_wait(self):
         await bot.handle_message(update(1, '单图', group=None), self.context)
-        self.inject.assert_awaited_once_with('%1', '@.attachments/1.jpg\n单图')
+        self.inject.assert_awaited_once()
+        self.assertTrue(self.inject.await_args.args[1].startswith('@.attachments/1.jpg\n单图'))
         self.assertEqual(self.tasks, [])
 
     async def test_unauthorized_album_not_buffered_or_downloaded(self):

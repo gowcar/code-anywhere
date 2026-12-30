@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from src import bot
+from src import bot, tg_delivery
 
 
 def codex_user(text):
@@ -89,6 +89,43 @@ class ReceiptTests(unittest.TestCase):
     def test_snippet(self):
         self.assertEqual(bot.receipt_snippet("@.attachments/x.jpg\n看看这个"), "看看这个")
         self.assertEqual(bot.receipt_snippet("@.attachments/x/y.jpg"), "y.jpg")
+
+
+class DurableReceiptTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        patcher = patch.object(tg_delivery, "DB_PATH", Path(self.temp.name) / "deliveries.sqlite3")
+        patcher.start(); self.addCleanup(patcher.stop)
+        self.row = tg_delivery.remember(34, 56, 78, self.temp.name, "继续继续")
+        tg_delivery.attempted(self.row["id"], pause=0)
+        self.message = SimpleNamespace(message_thread_id=78, reply_text=AsyncMock())
+
+    async def test_new_codex_rollout_is_confirmed_and_rebound(self):
+        from src import api_server
+        new_path = str(Path(self.temp.name) / "new.jsonl")
+        with patch.object(bot, "_capture_pane", AsyncMock(return_value="")), \
+             patch.object(bot.backends, "get_backend", return_value="codex"), \
+             patch.object(tg_delivery, "native_receipt", return_value=new_path), \
+             patch.object(api_server, "register_pane_watcher", AsyncMock(return_value=True)) as bind, \
+             patch.object(api_server, "terminal_sessions", {"old": {"tmux_pane": "%177", "transcript_path": "/old"}}):
+            await bot._confirm_delivery(self.message, "%177", self.temp.name, "继续继续", "/old", 0,
+                                        delivery_key=self.row["id"], start_offsets={"/old": 10})
+        self.assertEqual(tg_delivery.get(self.row["id"])["status"], "received")
+        bind.assert_awaited_once_with("%177", self.temp.name, start_offsets={"/old": 10},
+                                      transcript_path=new_path)
+        self.message.reply_text.assert_not_awaited()
+
+    async def test_missing_receipt_is_queued_for_automatic_retry(self):
+        with patch.object(bot, "RECEIPT_IDLE_WAIT", 0), \
+             patch.object(bot, "_capture_pane", AsyncMock(return_value="")), \
+             patch.object(bot.backends, "get_backend", return_value="codex"), \
+             patch.object(tg_delivery, "native_receipt", return_value=None):
+            await bot._confirm_delivery(self.message, "%177", self.temp.name, "继续继续", "/old", 0,
+                                        delivery_key=self.row["id"])
+        self.assertEqual(tg_delivery.get(self.row["id"])["status"], "pending")
+        self.assertGreater(tg_delivery.get(self.row["id"])["next_retry"], 0)
+        self.message.reply_text.assert_not_awaited()
 
 
 if __name__ == "__main__":

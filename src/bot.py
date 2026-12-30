@@ -1492,7 +1492,12 @@ async def _deliver_message(update, context, album_messages=None):
         except Exception:
             log.exception("[msg] delivery failed project=%s", cwd)
             stop_typing(update.message.message_thread_id or update.message.chat_id)
-            await update.message.reply_text("⚠️ 消息投递失败，请查看 /model 和服务日志后重试。")
+            from src import tg_delivery
+            key = tg_delivery.delivery_id(update.message.chat_id, update.message.message_id)
+            saved = tg_delivery.get(key)
+            await update.message.reply_text(
+                "⚠️ 投递暂未完成，消息已保留并会自动重试。" if saved and saved["status"] == "pending"
+                else "⚠️ 消息投递失败，请查看 /model 和服务日志后重试。")
 
 
 RECEIPT_IDLE_WAIT = 15      # 空闲会话：这么久还没在会话日志里看到用户原文，就提醒
@@ -1574,7 +1579,8 @@ async def _sync_claude_session(pane: str, cwd: str) -> None:
 
 
 async def _confirm_delivery(message, pane: str, cwd: str, text: str, path: str, offset: int,
-                            others: dict[str, int] | None = None):
+                            others: dict[str, int] | None = None, delivery_key: str | None = None,
+                            start_offsets: dict[str, int] | None = None):
     """确认会话日志里出现了用户原文。Codex 开着 Goal 时曾把用户消息替换成 Goal 续跑指令（2026-10-22），
     这类“消息悄悄丢了”必须让用户知道。
     others：投递前同项目其他 Claude 日志的大小。原文出现在其中某个里，说明会话已经换了（/clear 后
@@ -1590,6 +1596,39 @@ async def _confirm_delivery(message, pane: str, cwd: str, text: str, path: str, 
     busy = ((liveness._topics.get(topic) is not None and liveness._topics[topic].state != "idle")
             or claude_running(screen_at_send) or codex_running(screen_at_send))
     deadline = time.time() + (RECEIPT_BUSY_WAIT if busy else RECEIPT_IDLE_WAIT)
+    if delivery_key:
+        from src import tg_delivery
+        from src.api_server import register_pane_watcher, terminal_sessions
+        backend = backends.get_backend(cwd)
+        record = tg_delivery.get(delivery_key)
+        since = record["created"] if record else time.time()
+        while time.time() < deadline:
+            found = await asyncio.to_thread(tg_delivery.native_receipt, cwd, backend, delivery_key, since)
+            if found:
+                tg_delivery.received(delivery_key)
+                if backend == "codex" and not any(
+                    info.get("tmux_pane") == pane and info.get("transcript_path") == found
+                    for info in terminal_sessions.values()
+                ):
+                    if not await register_pane_watcher(pane, cwd, start_offsets=start_offsets,
+                                                       transcript_path=found):
+                        log.warning("[receipt] 已签收但 watcher 重新绑定失败 pane=%s id=%s", pane, delivery_key)
+                elif backend == "claude" and found != path:
+                    await _rebind_claude(pane, cwd, found, "签收时发现会话已切换", start_offsets=others)
+                log.info("[receipt] native user event confirmed pane=%s id=%s", pane, delivery_key)
+                return
+            await asyncio.sleep(1)
+        tg_delivery.defer(delivery_key, 5)
+        record = tg_delivery.get(delivery_key)
+        log.warning("[receipt] 未签收，准备自动补投 pane=%s id=%s attempts=%s",
+                    pane, delivery_key, record["attempts"] if record else "?")
+        if record and record["attempts"] >= 3 and tg_delivery.notified(delivery_key):
+            try:
+                await message.reply_text("⚠️ 这条消息仍未被会话签收，系统已保留原文并会继续自动补投；无需重发。"
+                                         f"\n投递编号：{delivery_key}", parse_mode=None)
+            except Exception:
+                tg_delivery.notification_failed(delivery_key)
+        return
     while time.time() < deadline:
         await asyncio.sleep(1.0)
         try:
@@ -1612,6 +1651,110 @@ async def _confirm_delivery(message, pane: str, cwd: str, text: str, path: str, 
                                  parse_mode=None)
     except Exception:
         pass
+
+
+async def _retry_tg_delivery(bot, row: dict) -> None:
+    """Replay one pending message only after checking every recent native rollout."""
+    from types import SimpleNamespace
+    from src import tg_delivery
+    from src.agent_sessions import screen_state
+    from src.api_server import mark_tg_input, mark_tg_reply_target, register_pane_watcher
+    from src.abort import claude_input, codex_input
+
+    cwd, key = row["cwd"], row["id"]
+    async with _project_locks.setdefault(cwd, asyncio.Lock()):
+        current = tg_delivery.get(key)
+        if not current or current["status"] != "pending" or current["next_retry"] > time.time():
+            return
+        if tg_delivery.has_prior_pending(current["chat_id"], current["topic_id"], key, current["created"]):
+            tg_delivery.defer(key, 5)
+            return
+        async def warn_if_delayed():
+            if time.time() - current["created"] < 60 or not tg_delivery.notified(key):
+                return
+            kwargs = {"chat_id": current["chat_id"], "text":
+                      "⏳ 消息已保留在本机投递队列，终端暂时无法确认接收；系统会继续自动补投，无需重发。"
+                      f"\n投递编号：{key}"}
+            if current["topic_id"]:
+                kwargs["message_thread_id"] = current["topic_id"]
+            try:
+                await bot.send_message(**kwargs)
+            except Exception:
+                tg_delivery.notification_failed(key)
+                raise
+        backend = backends.get_backend(cwd)
+        found = await asyncio.to_thread(tg_delivery.native_receipt, cwd, backend, key, current["created"])
+        if found:
+            tg_delivery.received(key)
+            pane = await _find_pane_for_project(cwd)
+            if pane and backend == "codex":
+                if not await register_pane_watcher(pane, cwd, transcript_path=found):
+                    log.warning("[delivery] 恢复签收后 watcher 绑定失败 pane=%s id=%s", pane, key)
+            elif pane and backend == "claude":
+                await _rebind_claude(pane, cwd, found, "恢复未签收消息时发现已送达")
+            return
+        pane = await _find_pane_for_project(cwd)
+        if not pane:
+            pane = await _ensure_pane_for_project(cwd, current["chat_id"], current["topic_id"])
+        if not pane:
+            tg_delivery.defer(key, 30)
+            await warn_if_delayed()
+            return
+        screen = await _capture_pane(pane)
+        state, _ = screen_state(screen)
+        if menu_open(screen) or _trust_prompt_state(screen)[0] or state not in {"waiting_input", "running"}:
+            tg_delivery.defer(key, 20)
+            await warn_if_delayed()
+            return
+        draft = codex_input(screen) if backend == "codex" else claude_input(screen)
+        if draft and tg_delivery.marker(key) not in draft:
+            tg_delivery.defer(key, 20)  # Never paste over a human's draft.
+            await warn_if_delayed()
+            return
+        body = tg_delivery.payload(current["text"], key)
+        offsets = backends.codex_transcript_offsets() if backend == "codex" else None
+        others = backends.claude_transcript_offsets(cwd) if backend == "claude" else None
+        receipt_from = await _transcript_position(pane, cwd)
+        topic = current["topic_id"]
+        if topic:
+            mark_tg_input(topic, body)
+            if state == "waiting_input":
+                mark_tg_reply_target(topic, current["message_id"])
+        if tg_delivery.attempted(key, pause=RECEIPT_BUSY_WAIT + 10) is None:
+            return  # A concurrent native receipt completed this delivery.
+        if draft:
+            await backends.command("tmux", "send-keys", "-t", pane, "Enter")
+        else:
+            await _inject_tmux(pane, body)
+        if backend == "codex" and not receipt_from:
+            await register_pane_watcher(pane, cwd, start_offsets=offsets)
+        async def reply_text(text, parse_mode=None):
+            kwargs = {"chat_id": current["chat_id"], "text": text, "parse_mode": parse_mode}
+            if topic:
+                kwargs["message_thread_id"] = topic
+            return await bot.send_message(**kwargs)
+        message = SimpleNamespace(message_thread_id=topic, reply_text=reply_text)
+        asyncio.create_task(_confirm_delivery(message, pane, cwd, current["text"],
+                                              *(receipt_from or ("", 0)), others=others,
+                                              delivery_key=key, start_offsets=offsets))
+        log.info("[delivery] auto-retried id=%s pane=%s attempt=%s", key, pane, current["attempts"] + 1)
+
+
+async def _retry_tg_deliveries(bot) -> None:
+    """Continue pending Telegram deliveries after a bot restart."""
+    from src import tg_delivery
+    await asyncio.sleep(5)
+    while True:
+        try:
+            for row in tg_delivery.due():
+                try:
+                    await _retry_tg_delivery(bot, row)
+                except Exception:
+                    log.exception("[delivery] automatic retry failed id=%s", row["id"])
+                    tg_delivery.defer(row["id"], 30)
+        except Exception:
+            log.exception("[delivery] outbox scan failed")
+        await asyncio.sleep(10)
 
 
 def _grown_logs(path: str, others: dict[str, int] | None) -> list[str]:
@@ -1743,6 +1886,15 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
         return
 
     log.info(f"[msg] key={session_key} proj={Path(cwd).name} text={text[:80]}")
+    from src import tg_delivery
+    delivery = tg_delivery.remember(chat_id, message.message_id, topic_id, cwd, text)
+    delivery_key = delivery["id"]
+    if delivery["status"] == "received" or (delivery["attempts"] and delivery["next_retry"] > time.time()):
+        return  # Telegram may redeliver an update; the durable outbox owns its retry.
+    if tg_delivery.has_prior_pending(chat_id, topic_id, delivery_key, delivery["created"]):
+        await message.reply_text("⏳ 前一条消息还在确认，本条已排队；系统会按顺序自动投递。")
+        return
+    injected_text = tg_delivery.payload(text, delivery_key)
 
     # 找/建 tmux pane 并注入。定位约束：TG/web 是远控入口，不自己 spawn claude subprocess
     target_pane = await _find_pane_for_project(cwd)
@@ -1750,8 +1902,9 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
         target_pane = await _ensure_pane_for_project(cwd, chat_id, message.message_thread_id)
     if not target_pane:
         await message.reply_text(
-            f"⚠️ {backends.get_backend(cwd)} 终端启动失败，请检查本机 CLI 的登录和网关配置。"
+            f"⚠️ {backends.get_backend(cwd)} 终端暂未就绪；消息已保留，系统会自动补投。"
         )
+        tg_delivery.defer(delivery_key, 30)
         return
 
     # Always verify the actual Codex rollout before injecting a message.
@@ -1761,11 +1914,12 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
     if backends.get_backend(cwd) == "codex":
         from src.api_server import register_pane_watcher
         codex_first_turn = not await backends.codex_transcript(target_pane, cwd)
-        if codex_first_turn:
-            # No open rollout may mean a RESUMING CLI, not a new conversation.
-            codex_start_offsets = backends.codex_transcript_offsets()
+        # A running terminal can create a new thread between this check and
+        # injection. Snapshot before every send so the watcher can follow it.
+        codex_start_offsets = backends.codex_transcript_offsets()
         if not codex_first_turn and not await register_pane_watcher(target_pane, cwd):
-            await message.reply_text("⚠️ 尚未找到 Codex 会话日志，请在终端完成启动后重试。")
+            await message.reply_text("⚠️ Codex 会话日志尚未就绪；消息已保留，系统会自动补投。")
+            tg_delivery.defer(delivery_key, 15)
             return
 
     # Claude pane 未被监听（如服务重启时 jsonl 尚未生成）：记下投递前偏移，投递后再接上，避免漏转回复
@@ -1784,12 +1938,14 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
             for _ in range(n - 1):  # 与 TG 按钮同一套按键：每页光标从第 1 项开始，Down×(n-1)+Enter
                 await backends.command("tmux", "send-keys", "-t", target_pane, "Down")
             await backends.command("tmux", "send-keys", "-t", target_pane, "Enter")
+            tg_delivery.received(delivery_key)
             await message.reply_text(f"已在终端选择第 {n} 项。")
             return
         await backends.command("tmux", "send-keys", "-t", target_pane, "Escape")
         await asyncio.sleep(1.0)
         if menu_open(await _capture_pane(target_pane)):
-            await message.reply_text("⚠️ 终端停在选择题上，取消失败，这条消息没有发出。请 /screen 看看终端。")
+            await message.reply_text("⚠️ 终端停在选择题上，取消失败；消息已保留，系统会自动补投。")
+            tg_delivery.defer(delivery_key, 15)
             return
         await message.reply_text("终端在等你回答选择题：已取消这道题，把你的话直接交给会话。")
 
@@ -1797,7 +1953,7 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
     if not is_private and topic_id:
         from src.api_server import mark_tg_input, mark_tg_reply_target
         from src.abort import claude_running, codex_running
-        mark_tg_input(topic_id, text)
+        mark_tg_input(topic_id, injected_text)
         screen = await _capture_pane(target_pane)
         # 会话正在干活时，这条消息是中途插入的，它接下来说的第一句话多半是之前工作的进度，
         # 不是对这条消息的回答——不引用，否则引用对不上（2026-10-22 用户反馈）
@@ -1806,9 +1962,13 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
     start_typing(context.bot, chat_id, session_key)
     receipt_from = await _transcript_position(target_pane, cwd)
     other_logs = backends.claude_transcript_offsets(cwd) if backends.get_backend(cwd) == "claude" else None
-    await _inject_tmux(target_pane, text)
-    if receipt_from:  # 后台确认会话真的收到了这条消息，丢了就提醒（不阻塞后续投递）
-        asyncio.create_task(_confirm_delivery(message, target_pane, cwd, text, *receipt_from, others=other_logs))
+    if tg_delivery.attempted(delivery_key, pause=RECEIPT_BUSY_WAIT + 10) is None:
+        return
+    await _inject_tmux(target_pane, injected_text)
+    # The native receipt may appear in another rollout after the CLI switches threads.
+    asyncio.create_task(_confirm_delivery(message, target_pane, cwd, text,
+                                          *(receipt_from or ("", 0)), others=other_logs,
+                                          delivery_key=delivery_key, start_offsets=codex_start_offsets))
     # 👀：已送进会话；这一轮结束时 liveness 改成 👌。只在群组模式：私聊里 bot 的表情回应会触发
     # 客户端的“新回应”提示（💟 角标），用户要求私聊关闭（2026-10-22）
     if not is_private and topic_id and not _private_thread_mode():
@@ -1824,7 +1984,7 @@ async def _handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, al
         # Consume only bytes added since input; old resumed history must never replay.
         if not await register_pane_watcher(target_pane, cwd, start_offsets=codex_start_offsets):
             stop_typing(session_key)
-            await message.reply_text("⚠️ 已投递，但 Codex 尚未生成日志；请检查终端的启动提示。")
+            await message.reply_text("⚠️ 已发送到终端，Codex 日志尚未生成；系统正在确认并会自动补投。")
 
 
 # ============ 构建 App ============
@@ -2129,6 +2289,7 @@ def create_app() -> Application:
                     await _recover_active_sessions()
 
         asyncio.create_task(periodic_sync())
+        asyncio.create_task(_retry_tg_deliveries(application.bot))
         if config.CHAT_ID:
             from src import liveness
             asyncio.create_task(liveness.Monitor(application.bot, config.CHAT_ID).run())

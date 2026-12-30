@@ -43,7 +43,9 @@ def _sleeping_session(topic_id, cwd):
     native_sid = None
     if backend == 'codex' and backends.SESSIONS_FILE.exists():
         try:
-            native_sid = json.loads(backends.SESSIONS_FILE.read_text()).get(cwd)
+            saved = json.loads(backends.SESSIONS_FILE.read_text())
+            native_sid = saved.get(cwd) or next(
+                (sid for path, sid in saved.items() if Path(path).resolve() == Path(cwd).resolve()), None)
         except (OSError, ValueError):
             pass
     return {

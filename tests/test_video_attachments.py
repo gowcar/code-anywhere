@@ -11,6 +11,9 @@ class VideoAttachmentTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        for p in (patch('src.tg_delivery.DB_PATH', Path(self.tmp.name) / 'delivery.sqlite3'),
+                  patch.object(bot, '_confirm_delivery', AsyncMock())):
+            p.start(); self.addCleanup(p.stop)
         self.cwd = self.tmp.name
         async def download(path, **kwargs): Path(path).write_bytes(b'video-test')
         self.tg_file = SimpleNamespace(file_size=10, download_to_drive=AsyncMock(side_effect=download))

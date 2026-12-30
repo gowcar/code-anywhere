@@ -1,5 +1,6 @@
 """Protocol/routing regressions; no gateway requests or real Telegram writes."""
 import asyncio
+import contextlib
 from collections import defaultdict, deque
 import json
 import os
@@ -441,6 +442,8 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
              patch.object(backends, 'codex_transcript', AsyncMock(return_value=None)), \
              patch.object(backends, 'codex_transcript_offsets', side_effect=snapshot), \
              patch.object(bot, '_inject_tmux', side_effect=inject), \
+             patch('src.tg_delivery.DB_PATH', Path(cwd) / 'tg-delivery.sqlite3'), \
+             patch.object(bot, '_confirm_delivery', AsyncMock()), \
              patch.object(bot, 'start_typing'), \
              patch.object(api_server, 'mark_tg_input'), \
              patch.object(api_server, 'mark_tg_reply_target'), \
@@ -448,6 +451,23 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
             await bot._handle_message(update, SimpleNamespace(bot=object()))
         self.assertEqual(order, ['snapshot', 'inject'])
         register.assert_awaited_once_with('%33', cwd, start_offsets={'/old-rollout': 1234})
+
+    async def test_native_receipt_binds_exact_codex_rollout(self):
+        cwd = self.temp.name; backends.set_backend(cwd, 'codex')
+        path = Path(cwd) / 'rollout-received.jsonl'
+        path.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': 'received', 'cwd': cwd}}) + '\n')
+        with patch.object(api_server.config, 'CHAT_ID', 34), \
+             patch.object(api_server.projects, 'get_topic', return_value=206), \
+             patch.object(backends, 'pane_processes', AsyncMock(return_value=['123'])), \
+             patch.object(backends, 'codex_transcript', AsyncMock(return_value=('stale', '/old'))) as stale, \
+             patch.object(backends, 'command', AsyncMock(return_value='full')):
+            self.assertTrue(await api_server.register_pane_watcher('%33', cwd, transcript_path=str(path)))
+            self.assertEqual(api_server.terminal_sessions['received']['transcript_path'], str(path))
+            stale.assert_not_awaited()
+            task = api_server._watchers['received']
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     async def test_stale_claude_hook_ignored_after_switch(self):
         cwd = self.temp.name; backends.set_backend(cwd, 'codex')

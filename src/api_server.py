@@ -50,7 +50,9 @@ _pending_tg_inputs: dict[int, list[str]] = {}
 def mark_tg_input(topic_id: int, text: str) -> None:
     if topic_id is None:
         return
-    _pending_tg_inputs.setdefault(topic_id, []).append(text)
+    pending = _pending_tg_inputs.setdefault(topic_id, [])
+    if text not in pending:  # A retry uses the same delivery marker.
+        pending.append(text)
 
 
 # Claude Code 新版把粘贴进来的文本（TG 多行消息走 tmux bracketed paste）在记录里包成
@@ -446,7 +448,7 @@ async def _claude_identity(pane_id: str, cwd: str) -> dict | None:
 
 
 async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str, int] | None = None,
-                                resume_saved: bool = False) -> bool:
+                                resume_saved: bool = False, transcript_path: str | None = None) -> bool:
     if not _bot or not config.CHAT_ID:
         return False
     topic_id = projects.get_topic(cwd)
@@ -460,10 +462,26 @@ async def register_pane_watcher(pane_id: str, cwd: str, start_offsets: dict[str,
     claude_info = None
     for _ in range(10):
         if backend == "codex":
-            found = await backends.codex_transcript(pane_id, cwd)
-            if found:
-                sid, path = found
-                latest = Path(path)
+            if transcript_path:
+                try:
+                    candidate = Path(transcript_path)
+                    with candidate.open() as handle:
+                        meta = json.loads(handle.readline())
+                    payload = meta.get("payload", {})
+                    if (meta.get("type") == "session_meta" and payload.get("cwd")
+                            and Path(payload["cwd"]).resolve() == Path(cwd).resolve()
+                            and not isinstance(payload.get("source"), dict)):
+                        sid = payload.get("id") or payload.get("session_id")
+                        latest = candidate if sid else None
+                except (OSError, ValueError, TypeError):
+                    pass
+                if not latest:
+                    return False
+            else:
+                found = await backends.codex_transcript(pane_id, cwd)
+                if found:
+                    sid, path = found
+                    latest = Path(path)
         elif claude_info := await _claude_identity(pane_id, cwd):
             # 钩子给出的准确身份优先：jsonl 还没生成、或同项目有更新的旧会话时都不会认错
             sid, latest = claude_info["session_id"], Path(claude_info["transcript_path"])
