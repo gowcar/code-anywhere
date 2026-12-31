@@ -2,6 +2,13 @@
 
 2026-12-31 新加坡时间。用户在 SeaTalk 原话题授权 M4 构建并安装 0.1.41。验收范围为本机安装及私有 DMG 回传，业务图文由用户在真实 Thread 查看，上架及业务发送保留原授权边界。
 
+## 构建与回传结果
+
+- SeaTalk 原话题已从固定 `7a867fa7cd3b754eeafa7c4a3c721ec529a60d46` 构建，Mac 本机测试 88/88 通过。13:14 已安装到 `/Applications/SeaTalk Buddy.app`，13:17 原话题回读确认版本和 build、主进程运行、`codesign --verify --deep --strict` 通过，且已登录、同步完成、SQLite 就绪、非白屏。
+- M4 上的旧 App 备份为 `~/workspace/seatalk-buddy-builds/build-20261231-131142.PzYSBD/SeaTalk Buddy-before-261231051215.app`。原话题已确认文件在位。
+- 服务器独立校验 arm64 DMG 通过。版本 `0.1.41`，build `261231051215`，签名元数据 `ad-hoc-test`，长度 `159799524` 字节，SHA-256 `04d53c33cffdd096e4866ae55d23c7583de65e8cae882615a849bc598f56c1af`。
+- 私有产物相对于 Code Anywhere 根目录为 `private/seatalk-m4-desktop-0141-20261231/build-root/.release/buddy/0.1.41/261231051215/SeaTalk-Buddy-0.1.41-261231051215-mac-arm64.dmg`。同目录保留元数据，独立验证回执在 `private/seatalk-m4-desktop-0141-20261231/verified-dmg.json`。
+
 ## 命令入口与源码
 
 - M4 `work-mac` 返回 `online`。已检查 SeaTalk 项目的命令 grant、原 Telegram 话题、当前 Codex 进程与原生会话记录均匹配。旧 `seatalk_m4` MCP 固定原生会话 ID，当前使用同话题授权的 `ca node-shell` 和 `ca node-job`。
