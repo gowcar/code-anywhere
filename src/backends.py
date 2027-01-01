@@ -100,6 +100,12 @@ async def command(*args: str) -> str:
         await proc.wait()
         raise
     if proc.returncode:
+        # An OpenCode-only installation may never have started a tmux server.
+        if args[:2] == ("tmux", "list-panes") and (
+            err.startswith(b"no server running on ") or
+            (err.startswith(b"error connecting to ") and b"No such file or directory" in err)
+        ):
+            return ""
         # Arguments may include gateway credentials: never include argv here.
         raise RuntimeError(f"{args[0]} failed: {err.decode(errors='replace')[:300]}")
     return out.decode(errors="replace").strip()
