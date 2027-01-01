@@ -1,9 +1,8 @@
 """stdio MCP facade for the local code-anywhere service."""
 import os
 from pathlib import Path
-from urllib.parse import quote
-
-import aiohttp
+from urllib.parse import quote, urlsplit
+from src.worker_http import worker_client
 
 from src import procinfo
 from src.stdio_mcp import StdioMCP
@@ -38,7 +37,7 @@ def source_session(sessions, ancestors):
 
 
 async def _http(method, url, body=None, timeout=60, check=True):
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), trust_env=False) as client:
+    async with worker_client(urlsplit(url).port, timeout) as client:
         async with client.request(method, url, json=body) as response:
             if check:
                 response.raise_for_status()

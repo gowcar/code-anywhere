@@ -10,6 +10,7 @@ from telegram.error import BadRequest
 from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, CommandHandler
 
 from src import config
+from src.worker_http import worker_client
 from src.opencode.thread_store import conversation_url
 from .panels import begin_navigation,bind_navigation,navigation_current
 
@@ -52,7 +53,7 @@ class ManagementUI:
         bind_navigation(sent)
 
     async def http(self,path):
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10),trust_env=False) as client:
+        async with worker_client(self.port, 10) as client:
             async with client.get(f'http://127.0.0.1:{self.port}'+path) as response:
                 response.raise_for_status()
                 return await response.json()
@@ -209,7 +210,7 @@ class ManagementUI:
                 lines=['运行状态']
                 for name,port in [('Guardian',config.GUARDIAN_PORT),('Runtime',self.port)]:
                     try:
-                        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2),trust_env=False) as client:
+                        async with worker_client(port, 2) as client:
                             async with client.get(f'http://127.0.0.1:{port}/health') as response:ok=response.status==200
                     except (aiohttp.ClientError,TimeoutError):ok=False
                     lines.append(name+' · '+('可连接' if ok else '暂不可连接'))

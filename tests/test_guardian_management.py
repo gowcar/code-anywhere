@@ -17,7 +17,7 @@ from src.node_agent.registry import NodeRegistry
 
 class ManagementTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)
+        self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name).resolve()
         self.project=self.root/'project';(self.project/'recon').mkdir(parents=True)
         (self.project/'recon/PROGRESS.md').write_text('## 📍 当前位置\n测试项目。')
         path=self.root/'projects.json';path.write_text(json.dumps({'workspace_root':str(self.root/'workspace'),

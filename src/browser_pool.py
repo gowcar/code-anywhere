@@ -1065,8 +1065,9 @@ async def complete_from_callback(help_id: str, status: str) -> bool:
     # The Guardian Topic receives its callbacks in the Guardian Worker, while
     # browser MCP and its lease are served by Runtime. Finish at that owner.
     url = f'http://127.0.0.1:{config.RUNTIME_BOT_PORT}/browser/help/{help_id}/complete'
+    from src.worker_http import worker_client
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10), trust_env=False) as client:
+        async with worker_client(config.RUNTIME_BOT_PORT, 10) as client:
             async with client.post(url, json={'status': status}) as response:
                 return response.status == 200
     except (aiohttp.ClientError, TimeoutError):
