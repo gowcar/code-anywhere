@@ -1,16 +1,17 @@
 # 新机器部署（./setup）
 
-完整 V2 服务、OpenCode 和远程设备的安装与升级分工见 [V2 安装与升级](V2-INSTALL-UPGRADE.md)。本文说明基础 Telegram 桥接安装器。
+首次部署先按 [V2 安装与升级](V2-INSTALL-UPGRADE.md) 选择机器角色和发布标签。本文说明安装器各步骤及选项。
 
-一条命令完成 code-anywhere 的安装与自检，可反复执行：每一步先检查，缺什么才问你要不要补。
+以下命令在已检出的 Code Anywhere 目录运行，可重复执行。
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.sh | bash   # 首次安装 / 升级
-cd ~/workspace/code-anywhere
-./setup            # 安装 / 修复：不问“要不要装”，安全的直接做，会改动你已有文件的跳过；只在要 bot token、登录时停下
-./setup --check    # 只检查，不改任何东西
-./setup --only telegram,service   # 只跑部分步骤
+```bash
+./setup                           # 安装或修复所有默认步骤
+./setup --ask                     # 逐项确认安装器提出的改动
+./setup --check                   # 检查已安装的环境
+./setup --only telegram,service   # 只处理绑定和服务
 ```
+
+安装器会在需要 Bot Token、登录或系统授权时停在目标机终端。首次运行若系统 Python 低于 3.10，入口脚本会先尝试通过 uv 准备 Python。部分安装使用同样的 `--only` 列表自检。
 
 ## 步骤
 
@@ -18,15 +19,17 @@ cd ~/workspace/code-anywhere
 |---|---|
 | deps | 全部自动装：git / curl / tmux（自动识别 apt、dnf、yum、pacman、zypper、apk、brew；Mac 无 Homebrew 时先装它）、uv、claude、Node 22（从 nodejs.org 下载到 `~/.local/share/node`，免 sudo）、codex（npm 装到 `~/.local`）、glab。Python 3.10+ 由入口脚本 `./setup` 先行安装 |
 | python | 用 uv 建 `.venv`，装 `requirements-mcp.txt`（含 `requirements.txt`） |
+| config | 创建权限为 `600` 的 `~/.config/code-anywhere/config.env`，或合并旧 `.env` 里尚未迁移的配置 |
 | tools | issue 相关工具（`issue-platform`、`issue-upload`、`issue-images`、`local-issue` 等）→ `~/.local/bin`；会话选择器 `t` / `tmux-tui` 只在没有同名命令时安装。不改你的 tmux 配置 |
-| auth | Claude（`claude auth status` 或 `.env` 的 `ANTHROPIC_API_KEY`）、Codex（登录或 config.toml 网关） |
-| telegram | 验证 BOT_TOKEN（getMe）；默认私聊 Thread 模式：你在 BotFather 打开 Threaded Mode，再在和 bot 的私聊里发一句话，自动识别你的 TG 用户 ID 写入 `.env`（ALLOWED_USERS 只放你自己）。也兼容话题群组 |
+| auth | 检查 Claude 与 Codex 登录或本机模型配置 |
+| telegram | 验证 Bot Token。默认使用私聊 Thread 模式，用户在 BotFather 打开 Threaded Mode，再在 Bot 私聊发消息，安装器将绑定结果写入 `config.env`。也兼容话题群组。 |
 | hooks | Claude hooks 写入 `~/.claude/settings.json` |
-| mcp | local-sessions、browser（共享浏览器）、vision（每次新 GPT 会话的无状态读图）注册到 Claude 用户级配置与 Codex |
-| browser | 共享浏览器：Playwright MCP、Chromium、Xvfb / x11vnc、远程查看（cloudflared、websockify、noVNC，免 sudo）、技能 shared-browser。仅 Linux |
+| mcp | 向 Claude 和 Codex 注册 local-sessions、browser、vision、ca_nodes、ca_design |
+| browser | 安装 Playwright MCP、Chromium、远程查看组件和 shared-browser 技能。Linux 使用 Xvfb / x11vnc，macOS 使用桌面 Chrome 和系统屏幕共享。 |
 | rules | `provision/templates/global-rules.md` 写入 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md` 的标记块，不动其他内容 |
-| gitlab | 可选：令牌存 `~/.config/gitlab-token`（600）并登录 glab；创建 `~/workspace/issue-desk`（Sonnet 5 / medium / bypass） |
+| issues | 检查可选的 issue 平台配置。接入方式见 [issue 流程](ISSUE-FLOW-SETUP.md)。 |
 | service | Linux：systemd 管理 Telegram Gateway / Guardian Worker / Runtime Worker 三进程并自动建立 Guardian Thread；macOS 暂沿用单进程 launchd。PATH 按 claude/codex/node 实际位置生成，换 node 版本后重跑即可 |
+| models | 使用桥接配置调用已安装的 Claude 和 Codex，可能产生模型费用。 |
 | verify | 健康检查，并可往 Telegram 发一条上线消息 |
 
 ## 注意

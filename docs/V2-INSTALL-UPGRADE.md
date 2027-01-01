@@ -1,25 +1,54 @@
 # Code Anywhere V2 安装与升级
 
-## 选这台机器的角色
+## 交给安装 Agent
 
-| 角色 | 安装路径 |
+负责安装的 Agent 在**目标机器**按顺序执行下面的步骤。先确认机器角色及是否已有安装，再核对 [GitHub 当前发布版](https://github.com/gowcar/code-anywhere/releases/latest)。目标机有 `gh` 时可用 `gh release view --repo gowcar/code-anywhere --json tagName,publishedAt` 查询。
+
+先查 `uname -s`、`uname -m`、`command -v git curl ca`。如已有 `ca`，用 `ca status` 找到安装目录并检查服务和 Git 状态。目标机环境自行检查，只请用户完成 BotFather、模型登录、设备配对等需要本人操作的步骤。最后回报机器角色、标签和提交号、服务状态，以及实际验证过的 Telegram 或节点步骤。
+
+## 1. 确认目标机器
+
+| 角色 | 前置条件与安装路径 |
 | --- | --- |
-| Linux V2 服务器 | systemd 用户服务运行 Gateway、Runtime 和 Guardian。可选独立 OpenCode 服务。 |
-| 已有 Linux 桥接 | 以原账号在原检出目录升级，复用 Bot、话题和会话日志。 |
-| macOS CLI 桥接 | 基础安装使用 launchd 单进程。三进程管理面和本手册的 OpenCode 服务器安装器使用 Linux systemd。 |
-| 远程 macOS 或 Linux 设备 | 从 V2 服务器的 Guardian `/nodes` 配对和更新 Node Agent。设备可只运行 Agent。 |
+| Linux V2 服务器 | 使用要运行服务的普通账号。需要可用的 systemd 用户会话，运行 `systemctl --user show-environment >/dev/null` 验证。Gateway、Runtime 和 Guardian 是三个用户服务。OpenCode Web 可另行启用。 |
+| macOS 本机 CLI 桥接 | 使用已登录 macOS 桌面的账号。在该账号的 Terminal 中安装，launchd 会运行一个桥接服务。支持从 Telegram 操作本机 Codex、Claude Code。 |
+| macOS 或 Linux 远程节点 | 如果已有 V2 服务器，只需从它的 Guardian 发 `/nodes` → **注册新节点**。按向导确认设备身份、验证 SSH 指纹并完成安装，见 [Node Agent](NODE-AGENT.md#guardian-registration-and-project-creation)。 |
+| 已有 Code Anywhere 安装 | 用原账号进入原安装目录，按[升级与迁移](#升级与迁移)处理。 |
 
-## 新服务器
+服务器和 macOS 桥接都需要 `git`、`curl`，并能访问 GitHub、Telegram 和所选模型服务。缺少 Git 的 Mac 可在终端运行 `xcode-select --install`。安装器会检查 Python 3.10+、tmux、Node.js 和 CLI；安装系统依赖时，包管理器可能要求用户在目标机授权。以上路径原生运行，无需 Docker。
 
-1. 用要运行服务的普通账号登录目标机器，准备 `git`、`curl` 和 systemd 用户会话。安装器会检查 Python、tmux 和 CLI 依赖。
-2. 在 Telegram 的 BotFather 创建这台服务器的 Bot，并开启 Threaded Mode。
-3. 在服务器终端执行安装，按提示输入 Token、绑定 Telegram 账号和登录所选模型。
+## 2. 安装与绑定
+
+1. 在 [@BotFather](https://t.me/BotFather) 用 `/newbot` 新建 Bot，在 `/mybots` → Bot Settings → **Threaded Mode** 打开话题。为独立部署准备独立 Bot；同一个 Bot 同时只能由一套服务接收。
+2. 在目标机的交互式终端运行下面的命令。默认目录已存在时，先检查它是否属于已有部署。此例固定 `v2.0.0`，需要其他发布版时使用 GitHub 显示的标签。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gowcar/code-anywhere/main/install.sh | bash
+git clone --branch v2.0.0 https://github.com/gowcar/code-anywhere.git "$HOME/workspace/code-anywhere"
+cd "$HOME/workspace/code-anywhere"
+git rev-parse --short HEAD
+
+setup_steps=deps,python,config,tools,auth,telegram,hooks,mcp,rules,service,verify
+./setup --only "$setup_steps"
 ```
 
-4. 用 `ca status` 看版本。在 Linux 上可检查三进程和两个本地 API 入口。
+3. 按提示完成所选模型的登录。要用 Linux 上的 Guardian 对话，也要完成 Codex 登录或配置其模型提供商。Bot Token 由用户直接输入终端，使用 API Key 时也在本机输入。基础配置保存在 `~/.config/code-anywhere/config.env`，文件权限为 `600`。安装器等待 Telegram 绑定时，用户在新 Bot 私聊发送 `hello`。如刚建 Bot，先点 **Start**。
+4. 执行[验收](#3-验收)。失败时可补齐缺项再重复相同的 `./setup --only ...`。新装时浏览器、issue 接入和双模型探测可按需启用。安装器的各步骤见[安装器参考](PROVISIONING.md)。
+
+如明确要跟随开发分支，在同一位置用 `git clone https://github.com/gowcar/code-anywhere.git "$HOME/workspace/code-anywhere"`，然后继续相同的安装步骤。仓库里的 `install.sh` 也会克隆默认分支或快进更新现有分支。
+
+## 3. 验收
+
+在安装目录运行：
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+ca status
+./setup --check --only deps,python,config,tools,auth,telegram,hooks,mcp,rules,service,verify
+```
+
+单引擎安装可能会提示另一 CLI 尚未登录。以已选引擎的真实回复及其服务状态作为验收结果，并记录该提示。若只缺 CLI 登录，按提示使用 `codex login` 或 `claude auth login`，然后以同一服务账号重跑检查。已选引擎的登录错误需解决。安装日志位于检出目录的 `logs/setup.log`。
+
+**Linux** 应显示三个 `active`，Runtime 和 Guardian 两个本地 API 应返回健康响应。
 
 ```bash
 systemctl --user is-active code-anywhere-{telegram-gateway,runtime,guardian}
@@ -27,23 +56,28 @@ curl -fsS http://127.0.0.1:5000/health
 curl -fsS http://127.0.0.1:5001/health
 ```
 
-使用了自定义 `BOT_PORT` 或 `GUARDIAN_PORT` 时，检查对应端口。进入 Telegram 的 Guardian 发送 `/status`，也可在工作话题运行 `/model` 或 `/screen`。既有话题的三键布局随回复附带，客户端收起时点输入框旁的快捷键盘图标。
-
-## 已安装的节点
-
-升级前用原账号检查代码目录的 `git status --short --branch`。记录当前提交号、服务状态和绑定数量。本机备份配置、项目中的 `recon/`、CLI 会话数据，以及安装目录和 `~/.local/state/code-anywhere/` 中的绑定与队列。还在运行的 SQLite 数据库可用在线备份，覆盖式恢复前需先停使用数据库的服务。
+**macOS** 应有正在运行的 LaunchAgent，桥接 API 应返回健康响应。
 
 ```bash
-ca status
-ca upgrade
-ca status
+launchctl print "gui/$(id -u)/com.code-anywhere"
+curl -fsS http://127.0.0.1:5000/health
 ```
 
-没有 `ca` 时，进入原检出目录执行 `git pull --ff-only` 和 `./setup`。升级时保留原安装目录。Linux 安装器可在 Guardian 初始化成功后切换旧单进程桥接，随后按上面的健康检查核对三个进程和原有话题。旧 bot 要迁到另一台机器时，先停止旧 Gateway，再在新机器启用同一 Token。两台机器独立使用时分别创建 Bot。
+如果设置了 `BOT_PORT` 或 `GUARDIAN_PORT`，用实际端口。Guardian 的默认端口是 Runtime 端口加一。Linux 上若服务需要注销后仍运行，检查 `loginctl show-user "$(id -un)" -p Linger` 为 `Linger=yes`。
 
-`ca upgrade` 更新 Code Anywhere 和它管理的桥接服务。已经配置的 OpenCode 服务使用独立的固定版本和数据目录，按下节独立维护。只需远程执行的设备由 `/nodes` 更新 Node Agent，步骤见 [Node Agent](NODE-AGENT.md)。
+**Telegram 实测**。在 Bot 私聊发 `/new ca-smoke codex`，用 Claude Code 时发 `/new ca-smoke claude`。打开新话题，发送「只回复 OK」，等待实际回复，再用 `/screen` 核对是该项目的终端。Linux V2 还应出现独立 Guardian 话题。只有完成这一步才算验证了模型和 Telegram 的双向链路。
 
-在 V2 服务器上用 `ca nodes` 查看已接入设备，或用 `ca nodes <名称或 ID>` 查当前连接。Codex、Claude 的用户级节点查询工具和全局指引也可用 `./setup --only tools,mcp,rules` 补装。
+**远程设备实测**。仅安装 Node Agent 时，在 V2 服务器运行 `ca nodes <设备名或 ID>` 查询实时连接，并在 Guardian 核对设备与项目权限。若已有项目文件权限，可以读取一个用户同意的测试文件验证文件链路。节点登记、连通和执行授权分别记录。
+
+## 升级与迁移
+
+升级前用原账号在检出目录执行 `git status --short --branch`、`git rev-parse --short HEAD` 和 `ca status`。如有本地改动，先确认其来源。备份本机配置、项目的 `recon/`、CLI 会话数据，以及安装目录和 `~/.local/state/code-anywhere/` 中的绑定与队列。仍在运行的 SQLite 数据库用在线备份；覆盖式恢复前先停止对应服务。
+
+- **跟踪分支的实例**用 `ca upgrade` 快进更新。此前使用部分安装步骤的实例，将同一组 `--only …` 传给 `ca upgrade`。没有 `ca` 时，进入原检出目录执行 `git pull --ff-only`，再重跑原安装步骤。
+- **固定标签的实例**用 `git fetch --tags origin` 获取发布标签，再用 `git switch --detach <发布标签>` 切到确认过的版本，重跑原安装步骤。若决定改为跟随 `main`，先 `git fetch origin`，再 `git switch main`，后续用 `ca upgrade`。
+- **更换主机**时，新实例用新 Bot，或在启用原 Token 前停止旧 Gateway（macOS 停止旧 LaunchAgent）。项目文件、话题绑定和会话数据需要分别迁移。切换后核对旧话题是否仍指向正确的目录，再发送测试消息。
+
+更新后按对应平台的健康检查和实际对话验收。OpenCode 服务的引擎版本和数据目录独立维护。只安装 Node Agent 的设备按 Guardian `/nodes` 和 [Node Agent 手册](NODE-AGENT.md)更新。
 
 ## 启用 OpenCode Web/CLI 与 Telegram
 
@@ -86,6 +120,8 @@ gh release download v2.0.0 --repo gowcar/code-anywhere --dir "$release_dir" \
 
 ## 检查与回退
 
+- Telegram 返回 `409` 时，检查同一个 Bot 是否已被其他机器、实例或程序接收。独立部署用新 Bot；迁移时确认原接收端已停止，再重跑 `./setup --only telegram,service,verify`。
+- Linux 上 `systemctl --user` 无法连接时，先用运行服务的普通账号建立有效的用户会话。macOS 上 `launchctl` 找不到 `gui/<UID>` 时，从已登录桌面的账号终端重跑 `./setup --only service,verify`。
 - `ca logs` 查看 Gateway、Runtime 和 Guardian；`journalctl --user -u code-anywhere-opencode-work` 查看独立 OpenCode 服务。先区分 Telegram 鉴权、模型凭据、原生服务和节点配对的问题。
 - 若需要撤销这次 OpenCode 桥接，可备份并移走本手册写入的 `code-anywhere-runtime.service.d/45-open-code-v2.conf`，再执行 `systemctl --user daemon-reload` 和 `systemctl --user restart code-anywhere-runtime`。该操作停用 Runtime 的 OpenCode 接入。
 - 若要回到旧 Code Anywhere 版本，在维护窗口停止相应服务，检出升级前的提交并使用该版本安装器恢复服务定义。保留当前私有状态和会话数据。此前版本可能不认识新版数据格式，恢复旧备份前先保留本轮新增数据。
