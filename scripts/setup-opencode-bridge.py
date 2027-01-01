@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Connect a running OpenCode v2 server to an installed Linux Code Anywhere."""
+"""Connect a running OpenCode v2 server to an installed Code Anywhere."""
 from __future__ import annotations
 
 import argparse
@@ -49,7 +49,7 @@ def write_drop_in(path: Path, content: str) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def configure(config_dir: Path, state_dir: Path, unit_dir: Path, *, workspace: Path, url: str,
+def configure(config_dir: Path, state_dir: Path, unit_dir: Path | None, *, workspace: Path, url: str,
               public_url: str, password_file: Path, check_only=False) -> None:
     threads_file = config_dir / 'threads.json'
     bridge_database = state_dir / 'opencode-work.sqlite3'
@@ -64,14 +64,14 @@ def configure(config_dir: Path, state_dir: Path, unit_dir: Path, *, workspace: P
         'URL': url, 'PASSWORD_FILE': str(password_file), 'STATE': str(bridge_database),
         'THREADS_CONFIG': str(threads_file), 'PUBLIC_URL': public_url,
     }
-    drop_dir = unit_dir / (RUNTIME + '.d')
-    target = drop_dir / DROP_IN
+    drop_dir = unit_dir / (RUNTIME + '.d') if unit_dir else None
+    target = drop_dir / DROP_IN if drop_dir else None
     unit = '[Service]\n' + ''.join(f'Environment="CODE_ANYWHERE_OPENCODE_{key}={quote_environment(value)}"\n'
                                    for key, value in env.items())
-    for sibling in drop_dir.glob('*.conf'):
+    for sibling in drop_dir.glob('*.conf') if drop_dir else ():
         if sibling != target and 'CODE_ANYWHERE_OPENCODE_' in sibling.read_text():
             raise ValueError(f'Existing OpenCode service settings are managed in {sibling}')
-    if target.exists() and target.read_text() != unit:
+    if target and target.exists() and target.read_text() != unit:
         raise ValueError(f'Existing settings differ in {target}; review it before changing the connection')
     for path, desired in settings.items():
         if not path.exists():
@@ -87,7 +87,7 @@ def configure(config_dir: Path, state_dir: Path, unit_dir: Path, *, workspace: P
     for path, desired in settings.items():
         if not path.exists():
             private_json(path, desired)
-    if not target.exists():
+    if target and not target.exists():
         write_drop_in(target, unit)
 
 
@@ -108,8 +108,11 @@ def main() -> None:
     action.add_argument('--check', action='store_true', help='Probe API and inspect settings without writing files')
     action.add_argument('--restart', action='store_true', help='Reload systemd and restart only Runtime after configuration')
     args = parser.parse_args()
-    if platform.system() != 'Linux':
-        parser.error('This Runtime integration uses a Linux systemd user service')
+    darwin = platform.system() == 'Darwin'
+    if darwin and args.restart:
+        parser.error('Use launchctl to reload the generated macOS Runtime job')
+    if not darwin and platform.system() != 'Linux':
+        parser.error('Supported hosts are macOS and Linux')
     try:
         url = validate_url(args.url)
         public_url = validate_url(args.public_url) if args.public_url else url
@@ -118,7 +121,7 @@ def main() -> None:
             raise ValueError('The OpenCode password file must be owner-only')
         asyncio.run(probe(url, password_file.read_text().strip()))
         configure(Path.home() / '.config/code-anywhere', PROCESS_STATE_DIR.expanduser().resolve(),
-                  Path.home() / '.config/systemd/user', workspace=args.workspace_root.expanduser().resolve(),
+                  None if darwin else Path.home() / '.config/systemd/user', workspace=args.workspace_root.expanduser().resolve(),
                   url=url, public_url=public_url, password_file=password_file, check_only=args.check)
     except (ValueError, OSError, RuntimeError, TimeoutError) as exc:
         parser.error(str(exc))

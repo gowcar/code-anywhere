@@ -1540,9 +1540,18 @@ async def start_api_server():
     app = create_api_app()
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", BOT_PORT)
+    if os.getenv("CODE_ANYWHERE_PRIVATE_API") == "1":
+        from src.config import IPC_DIR
+        IPC_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if IPC_DIR.stat().st_mode & 0o077:
+            raise PermissionError("Private API requires an owner-only IPC directory")
+        address = str(IPC_DIR / f"{WORKER_ROLE}-api.sock")
+        site = web.UnixSite(runner, address)
+    else:
+        address = f"http://127.0.0.1:{BOT_PORT}"
+        site = web.TCPSite(runner, "127.0.0.1", BOT_PORT)
     await site.start()
-    log.info(f"[api] HTTP 服务启动 http://127.0.0.1:{BOT_PORT}")
+    log.info("[api] HTTP 服务启动 %s", address)
 
     # 私聊先从磁盘认领卡片，避免 watcher 恢复时新发。等终端绑定恢复后，再判断旧卡是否应清理。
     from src import liveness
