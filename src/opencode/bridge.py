@@ -21,6 +21,7 @@ from .client import OpenCodeClient, OpenCodeError
 from .store import Store, input_id
 from .forms import Forms
 from .keyboard import session_keyboard
+from .topic_sync import TopicSync, conversation_title, topic_name
 
 log = logging.getLogger("code-anywhere.opencode")
 TERMINAL = {"session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"}
@@ -53,7 +54,6 @@ class Bridge:
         self.task = asyncio.create_task(self.run(), name="ca:opencode-events")
         self.outbox_task = asyncio.create_task(self.retry_inputs(), name="ca:opencode-outbox")
         if self.chat_id:
-            from .topic_sync import TopicSync
             self.topic_task = asyncio.create_task(TopicSync(self.bot, self.client, self.store,
                 self.chat_id, public_url=self.public_url).run(), name='ca:opencode-topic-sync')
         for key, messages in self.store.albums().items():
@@ -299,11 +299,13 @@ class Bridge:
             info = await self.client.session(sid)
             times = info.get('time') or {}
             activity = '正在处理' if (times.get('busy') or 0) > (times.get('idle') or 0) else '等待输入'
-            text = f"OpenCode {info['id']}\n状态：{activity}"
+            name = topic_name(thread['directory'], conversation_title(info.get('title')))
+            text = f"{name}\n状态：{activity}"
             if self.internal_url:
                 text += f"\n内网：{self.internal_url}"
             if self.public_url:
                 text += f"\n外网：{self.public_url}"
+            text += f"\nOpenCode {info['id']}"
         else:
             text = "OpenCode 事件连接正在恢复；已保存的输入会自动重试。"
         if thread['chat_id'] > 0:
@@ -333,6 +335,8 @@ class Bridge:
         try:
             if stopped:
                 await self.stop(thread)
+            elif (edit := getattr(message, 'forum_topic_edited', None)) and edit.name:
+                self.store.finish_topic_title(tid)
             elif update.callback_query:
                 query = update.callback_query
                 if query.data in {'oc:stop:now', f"lv:abort:{thread['topic_id']}"}:

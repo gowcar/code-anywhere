@@ -165,11 +165,13 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_screen_and_status_use_the_persistent_keyboard(self):
         self.bridge.ready.set()
         self.client.session.return_value['id'] = 'ses_test'
+        self.client.session.return_value['title'] = '排查消息通知'
         self.client.session.return_value['time'] = {'busy': 20, 'idle': 10}
         for text in ('/status', '/screen', '📸 看终端'):
             with self.assertRaises(ApplicationHandlerStop):
                 await self.bridge.handle_update(self.stop_update(text=text), None)
             kwargs = self.bot.send_message.await_args.kwargs
+            self.assertTrue(kwargs['text'].startswith('排查消息通知'))
             self.assertIn('正在处理', kwargs['text'])
             self.assertTrue(kwargs['reply_markup'].is_persistent)
             self.assertEqual([b.text for b in kwargs['reply_markup'].keyboard[0][1:]], ['📸 看终端', '⏹ 中断'])

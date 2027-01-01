@@ -39,6 +39,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS topic_sync (
                 thread_id TEXT PRIMARY KEY, phase TEXT NOT NULL, topic_id INTEGER
             );
+            CREATE TABLE IF NOT EXISTS topic_title_pending (topic_id INTEGER PRIMARY KEY);
         """)
 
     def close(self):
@@ -58,13 +59,21 @@ class Store:
         return dict(row) if row else None
 
     def topic_job(self, thread_id):
-        row = self.db.execute('SELECT * FROM topic_sync WHERE thread_id=?', (thread_id,)).fetchone()
+        row = self.db.execute('''SELECT topic_sync.*,
+            EXISTS(SELECT 1 FROM topic_title_pending WHERE topic_id=topic_sync.topic_id) AS title_pending
+            FROM topic_sync WHERE thread_id=?''', (thread_id,)).fetchone()
         return dict(row) if row else None
 
-    def topic_phase(self, thread_id, phase, topic_id=None):
+    def topic_phase(self, thread_id, phase, topic_id=None, *, title_pending=False):
         with self.db:
             self.db.execute('INSERT INTO topic_sync VALUES (?,?,?) ON CONFLICT(thread_id) DO UPDATE SET phase=excluded.phase,topic_id=COALESCE(excluded.topic_id,topic_sync.topic_id)',
                             (thread_id, phase, topic_id))
+            if title_pending:
+                self.db.execute('INSERT OR IGNORE INTO topic_title_pending VALUES (?)', (topic_id,))
+
+    def finish_topic_title(self, topic_id):
+        with self.db:
+            self.db.execute('DELETE FROM topic_title_pending WHERE topic_id=?', (topic_id,))
 
     def sent(self, key):
         return self.db.execute("SELECT 1 FROM delivered WHERE key=?", (key,)).fetchone() is not None

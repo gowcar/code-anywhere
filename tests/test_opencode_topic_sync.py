@@ -5,7 +5,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock
 
+from telegram import Update
 from telegram.error import BadRequest, TimedOut
+from telegram.ext import ApplicationHandlerStop
 
 from src.opencode.bridge import Bridge
 from src.opencode.store import Store
@@ -15,6 +17,7 @@ from src.opencode.topic_sync import TopicSync
 class Client:
     def __init__(self):
         self.metadata = {}
+        self.title = None
         self.history = [
             {'id': 'msg_olduser', 'type': 'user', 'text': 'prior question'},
             {'id': 'msg_oldanswer', 'type': 'assistant', 'time': {'completed': 1},
@@ -22,7 +25,7 @@ class Client:
         ]
 
     async def session(self, sid):
-        return {'id': sid, 'time': {}, 'metadata': self.metadata}
+        return {'id': sid, 'title': self.title, 'time': {}, 'metadata': self.metadata}
 
     async def messages(self, sid):
         for message in self.history:
@@ -38,6 +41,7 @@ class TopicSyncTests(unittest.IsolatedAsyncioTestCase):
         self.store = Store(Path(self.temp.name) / 'bridge.db')
         self.client = Client()
         self.bot = SimpleNamespace(create_forum_topic=AsyncMock(return_value=SimpleNamespace(message_thread_id=60)),
+                                   edit_forum_topic=AsyncMock(),
                                    send_message=AsyncMock(return_value=SimpleNamespace(message_id=1)))
         self.sync = TopicSync(self.bot, self.client, self.store, 7, public_url='https://example.test')
         self.thread = {'id': 'thr_project', 'canonical_sid': 'ses_project', 'title': 'project', 'directory': self.temp.name}
@@ -63,6 +67,43 @@ class TopicSyncTests(unittest.IsolatedAsyncioTestCase):
         await self.sync.sync_thread(self.thread)
         self.bot.create_forum_topic.assert_not_awaited()
         self.assertEqual(self.store.threads(), [])
+
+    async def test_native_title_leads_topic_instead_of_saved_placeholder(self):
+        self.thread['title'] = 'New session'
+        self.client.title = '排查消息通知'
+        await self.sync.sync_thread(self.thread)
+        self.bot.create_forum_topic.assert_awaited_once_with(chat_id=7,
+            name=f'排查消息通知 · {Path(self.temp.name).name}')
+        self.assertFalse(self.store.topic_job(self.thread['id'])['title_pending'])
+
+    async def test_placeholder_is_replaced_once_without_recreating_topic(self):
+        self.thread['title'] = 'New session'
+        await self.sync.sync_thread(self.thread)
+        self.assertTrue(self.store.topic_job(self.thread['id'])['title_pending'])
+        self.client.title = '排查消息通知'
+        restarted = TopicSync(self.bot, self.client, self.store, 7)
+        await restarted.sync_thread(self.thread)
+        self.client.title = '第二个标题'
+        await restarted.sync_thread(self.thread)
+        self.bot.edit_forum_topic.assert_awaited_once_with(chat_id=7, message_thread_id=60,
+            name=f'排查消息通知 · {Path(self.temp.name).name}')
+        self.bot.create_forum_topic.assert_awaited_once()
+        self.bot.send_message.assert_awaited_once()
+
+    async def test_telegram_rename_cancels_pending_auto_title(self):
+        self.thread['title'] = 'New session'
+        await self.sync.sync_thread(self.thread)
+        update = Update.de_json({'update_id': 1, 'message': {
+            'message_id': 61, 'date': 0, 'chat': {'id': 7, 'type': 'private'},
+            'message_thread_id': 60, 'from': {'id': 7, 'first_name': 'User', 'is_bot': False},
+            'forum_topic_edited': {'name': '人工命名'},
+        }}, None)
+        bridge = Bridge(self.bot, self.client, self.store, {7})
+        with self.assertRaises(ApplicationHandlerStop):
+            await bridge.handle_update(update, None)
+        self.client.title = '原生标题'
+        await self.sync.sync_thread(self.thread)
+        self.bot.edit_forum_topic.assert_not_awaited()
 
     async def test_unknown_create_result_stays_blocked_across_restart(self):
         self.bot.create_forum_topic.side_effect = TimedOut()

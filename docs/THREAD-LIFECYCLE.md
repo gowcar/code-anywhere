@@ -64,6 +64,11 @@ Sessions, directories outside those roots and wizard-owned Sessions are skipped.
 Registration baselines historical compactions. Imported history is marked as
 already delivered before binding so it does not flood the new Topic.
 
+Discovered Topics lead with the native conversation title and put the project
+name at the end. A Topic created while the native title is pending gets one
+in-place update when the title becomes available. Renaming it in Telegram
+cancels that pending update.
+
 Telegram Topic creation has no idempotency key. A definite API rejection can
 retry; an unknown result after a lost response or crash requires recovery from
 the saved operation instead of blindly creating a duplicate Topic. Retired test
