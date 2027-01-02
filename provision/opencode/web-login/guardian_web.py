@@ -5,6 +5,7 @@ from html import escape
 import json
 import os
 import re
+import secrets
 import tempfile
 from pathlib import Path
 import sqlite3
@@ -112,7 +113,36 @@ async def create(name):
 
 def install(app, origin, authorized, redirect, headers):
     page = Path(__file__).with_name('guardian.html').read_text()
-    lock = asyncio.Lock()
+    jobs = {}
+
+    async def start(name, about):
+        try:
+            tid = await create(name)
+            if about:
+                save_note(tid, about)
+            return tid, ''
+        except ValueError as e:
+            allowed = ('名称须', '请在', '项目目录', '已有流程')
+            return None, str(e) if str(e).startswith(allowed) else '请检查项目名称和目录。'
+        except Exception:
+            return None, '尚未完成。请在 Telegram Guardian 使用 /new 查看进度，避免重复创建。'
+
+    def progress(token, name):
+        link = f"{URL}?creating={token}"
+        body = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Guardian · 正在创建项目</title>
+        <main style="margin:14vh auto;padding:18px;max-width:450px;font:16px/1.65 system-ui;overflow-wrap:anywhere">
+        <h2>正在创建 {escape(name)}</h2><progress></progress>
+        <p>正在准备主会话、验证模型并绑定 Telegram 话题。完成后会自动进入对话，离开页面也会继续创建。</p>
+        <a href="{link}">查看进度</a> · <a href="{URL}">返回 Guardian</a></main></html>"""
+        return web.Response(text=body, status=202, content_type="text/html",
+                            headers={**headers, "Refresh": "1; url=" + link})
+
+    async def drain(_):
+        await asyncio.gather(*(task for _, task in jobs.values()), return_exceptions=True)
+
+    app.on_cleanup.append(drain)
 
     async def handler(req):
         if not authorized(req):
@@ -133,18 +163,32 @@ def install(app, origin, authorized, redirect, headers):
                 return redirect(URL)
             if data.get('confirm') != 'create':
                 return web.Response(status=400, headers=headers)
-            if lock.locked():
-                return web.Response(status=409, text='项目创建中，请稍后刷新。', headers=headers)
-            async with lock:
-                try:
-                    tid = await create(data.get('name','').strip())
-                    if about:
-                        save_note(tid, about)
-                    return redirect(PREFIX + '/current/' + tid)
-                except ValueError as e:
-                    error = str(e) if str(e).startswith(('名称须','请在','项目目录','已有流程')) else '请检查项目名称和目录。'
-                except Exception:
-                    error = '尚未完成。请在 Telegram Guardian 使用 /new 查看进度，避免重复创建。'
+            name = data.get('name', '').strip()
+            for key, (pending, task) in jobs.items():
+                if not task.done():
+                    if name == pending:
+                        return progress(key, pending)
+                    return web.Response(status=409, text='另一个项目正在创建，请稍后再试。', headers=headers)
+            # The wizard owns durable state. This short-lived handle only tracks a Web submission.
+            token = secrets.token_hex(16)
+            task = asyncio.create_task(start(name, about))
+            jobs[token] = (name, task)
+            loop = asyncio.get_running_loop()
+            task.add_done_callback(lambda _: loop.call_later(600, jobs.pop, token, None))
+            return progress(token, name)
+        if 'creating' in req.query:
+            token = req.query['creating']
+            if token not in jobs:
+                return redirect(URL)
+            name, task = jobs[token]
+            if req.method == 'GET':
+                await asyncio.wait([task], timeout=10)
+            if not task.done():
+                return progress(token, name)
+            tid, error = task.result()
+            if tid:
+                from login import landing
+                return redirect(landing(origin, tid))
         entries = projects()
         primary = os.environ['LANDING_THREAD']
         entries.sort(key=lambda row: (row[0] != primary, row[1].casefold()))
