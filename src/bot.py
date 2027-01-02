@@ -307,6 +307,8 @@ async def ensure_builtin_projects(bot, chat_id: int) -> None:
     """内置 Thread 一定存在（用户要求，2026-10-24）：code-anywhere 总体协调，issue-desk 反馈问题。"""
     import shutil
     engine = "claude" if shutil.which("claude") or (Path.home() / ".local/bin/claude").exists() else "codex"
+    if os.getenv("CODE_ANYWHERE_BUILTIN_ENGINE") in {"codex", "claude"}:
+        engine = os.environ["CODE_ANYWHERE_BUILTIN_ENGINE"]
     builtins = [
         ("code-anywhere", config.PROJECT_ROOT, "✅ code-anywhere：总体协调。想加能力、改配置、问整体状况，都在这里说。"),
         ("issue-desk", WORKSPACE_ROOT / "issue-desk", "✅ issue-desk：反馈问题。在这里说遇到的问题，它会整理成 issue 并通知负责的项目会话。"),

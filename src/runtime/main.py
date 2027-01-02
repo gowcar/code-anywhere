@@ -18,6 +18,8 @@ from .worker import PtbWorker
 
 
 async def run() -> None:
+    from src.telegram_gateway.personal import await_binding
+    await await_binding()
     request = GatewayRequest(config.GATEWAY_BOT_API_SOCKET)
     updates_request = GatewayRequest(config.GATEWAY_BOT_API_SOCKET)
     app = create_app(

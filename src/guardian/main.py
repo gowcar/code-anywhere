@@ -18,6 +18,8 @@ from .project_wizard import ProjectWizard
 
 
 async def run() -> None:
+    from src.telegram_gateway.personal import await_binding
+    await await_binding()
     if config.GUARDIAN_THREAD_ID is None:
         raise RuntimeError("GUARDIAN_THREAD_ID is required by Guardian Worker")
     ensure_guardian_workspace()

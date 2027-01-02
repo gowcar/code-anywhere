@@ -23,6 +23,7 @@ class GatewayService:
         self.dispatcher = dispatcher
         self.router: GatewayRouter = dispatcher.router
         self.bot_api_server = bot_api_server
+        self.personal = None
 
     async def start(self) -> None:
         await self.bot.initialize()
@@ -44,6 +45,13 @@ class GatewayService:
         """Return the next safe offset and whether all updates were handled."""
         for update in updates:
             raw_update = update.to_dict()
+            if self.personal:
+                decision = await self.personal.accept(self, raw_update)
+                if decision == "skip":
+                    offset = update.update_id + 1
+                    continue
+                if decision == "retry":
+                    return offset, False
             result = await self.dispatcher.dispatch(raw_update)
             if result.status is DispatchStatus.RETRY:
                 return offset, False

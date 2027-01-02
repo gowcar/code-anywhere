@@ -55,6 +55,9 @@ async def run() -> None:
         },
     )
     service = GatewayService(bot, dispatcher, proxy_server)
+    from .personal import PersonalChat, owner
+    if account := owner():
+        service.personal = PersonalChat(account)
     await service.start()
     poll_task = asyncio.create_task(service.poll_forever(), name="ca:telegram-gateway")
     stop = asyncio.Event()
