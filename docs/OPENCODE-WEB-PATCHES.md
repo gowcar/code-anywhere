@@ -80,3 +80,12 @@ Apply `patches/opencode/v2.5.1/new-session-default.patch` after the existing pro
 An existing deployment with a separate static ingress can update only WebUI assets. Build the same pinned app with `VITE_OPENCODE_SERVER_MODE=origin` and the existing version, publish to an immutable static release directory, then gracefully reload the HTTPS ingress. Keep native API/auth, SSE/WebSocket and Node routes on their original upstream and proxy missing old hashed assets to the embedded build for existing tabs. HTML and service workers revalidate; hashed assets remain immutable. Preserve the CSP including the generated inline theme-script hash.
 
 Roll back only the static routing include/release pointer and reload ingress; preserve application databases, existing model choices and backend configuration. The backend port continues serving the prior embedded UI, so use the maintained HTTPS WebUI entrances to receive this fix. A tab/PWA must load the updated frontend before the changed New session behavior applies.
+
+## WorkMate navigation for authenticated sites
+
+After applying both ca.2 patches, apply `workmate-navigation.patch` in the same checkout.
+Build in packages/app with `OPENCODE_CHANNEL=prod VITE_OPENCODE_SERVER_MODE=origin VITE_WORKMATE_NAVIGATION=1 VITE_OPENCODE_VERSION=2.5.1-ca.2-lab.1 bun run build`.
+This exposes the native Navigation section and search results, and defaults to Sessions grouped by project.
+Explicit preferences still win. Empty Telegram placeholders marked with boolean metadata
+`workmate_empty_topic` gain activity on first reply. Document navigations go to the authenticated origin
+so login and the landing session work with an installed service worker. Keep the server on ca.2.

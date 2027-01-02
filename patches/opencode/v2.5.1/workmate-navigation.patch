@@ -1,0 +1,78 @@
+diff --git a/packages/app/src/env.d.ts b/packages/app/src/env.d.ts
+index 64057f0..ef580d3 100644
+--- a/packages/app/src/env.d.ts
++++ b/packages/app/src/env.d.ts
+@@ -1,3 +1,4 @@
+ interface ImportMetaEnv {
++  readonly VITE_WORKMATE_NAVIGATION?: string
+   /** Vite's `base`, the path the build is served under, such as `/opencode/`; `/` at the root. */
+   readonly BASE_URL: string
+diff --git a/packages/app/src/settings/model.tsx b/packages/app/src/settings/model.tsx
+index 332f172..d6e9582 100644
+--- a/packages/app/src/settings/model.tsx
++++ b/packages/app/src/settings/model.tsx
+@@ -477,4 +477,5 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
+     // Fixture builds offer it too, so e2e can switch it on. It stays off until switched on.
+     const navigationAvailable =
++      import.meta.env.VITE_WORKMATE_NAVIGATION === "1" ||
+       newNavigationAvailable(import.meta.env.VITE_OPENCODE_CHANNEL, import.meta.env.DEV) ||
+       import.meta.env.VITE_OPENCODE_TEST_FIXTURES === "1"
+diff --git a/packages/app/src/settings/search-catalog.ts b/packages/app/src/settings/search-catalog.ts
+index 01068b4..7371b52 100644
+--- a/packages/app/src/settings/search-catalog.ts
++++ b/packages/app/src/settings/search-catalog.ts
+@@ -171,5 +171,6 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
+   // Matches newNavigationAvailable in settings/model.tsx (local and dev builds, and any dev server); that module is
+   // too heavy to import here.
+-  ...(import.meta.env?.VITE_OPENCODE_CHANNEL === "local" ||
++  ...(import.meta.env?.VITE_WORKMATE_NAVIGATION === "1" ||
++  import.meta.env?.VITE_OPENCODE_CHANNEL === "local" ||
+   import.meta.env?.VITE_OPENCODE_CHANNEL === "dev" ||
+   import.meta.env?.DEV
+diff --git a/packages/app/src/shell/navigation/model.ts b/packages/app/src/shell/navigation/model.ts
+index aca806a..5e34775 100644
+--- a/packages/app/src/shell/navigation/model.ts
++++ b/packages/app/src/shell/navigation/model.ts
+@@ -126,9 +126,9 @@ export type NavigationSettings = {
+ /** What a never-seeded store reads as. Seeding replaces mode and the rest from the current layout on first enable. */
+ export const DEFAULT_NAVIGATION: NavigationSettings = {
+-  enabled: false,
+-  seeded: false,
++  enabled: import.meta.env?.VITE_WORKMATE_NAVIGATION === "1",
++  seeded: import.meta.env?.VITE_WORKMATE_NAVIGATION === "1",
+   mode: "sessions",
+   tabPosition: "side",
+-  groupBy: "none",
++  groupBy: import.meta.env?.VITE_WORKMATE_NAVIGATION === "1" ? "project" : "none",
+   rowDetails: "compact",
+   show: "week",
+diff --git a/packages/app/src/shell/navigation/source.ts b/packages/app/src/shell/navigation/source.ts
+index 1facd08..3d92533 100644
+--- a/packages/app/src/shell/navigation/source.ts
++++ b/packages/app/src/shell/navigation/source.ts
+@@ -244,4 +244,7 @@ function navSession(
+   const vcs = ctx.data.location.vcs.info(session.location)
+ 
++  // An imported empty topic has no conversation activity until its first reply.
++  const updated = session.metadata?.workmate_empty_topic === true ? 0 : session.time.updated
++
+   return {
+     key: navigationKey(server, session.id),
+@@ -259,5 +262,5 @@ function navSession(
+     parentID: session.parentID ?? undefined,
+     created: session.time.created,
+-    activity: Math.max(session.time.idle ?? session.time.updated, run ?? 0, requestSince ?? 0),
++    activity: Math.max(session.time.idle ?? updated, run ?? 0, requestSince ?? 0),
+     archived: session.time.archived !== undefined,
+     status: sessionStatus(ctx, session, state, !!permission, !!form),
+diff --git a/packages/app/vite.pwa.ts b/packages/app/vite.pwa.ts
+index 6875740..a9b64b4 100644
+--- a/packages/app/vite.pwa.ts
++++ b/packages/app/vite.pwa.ts
+@@ -30,4 +30,6 @@ export function serviceWorker(directory: string) {
+           // Pairing links must reach the server so it can set the session cookie.
+           navigateFallbackDenylist: [
++            // The authenticated workspace resolves the landing session and login on every document request.
++            ...(process.env.VITE_WORKMATE_NAVIGATION === "1" ? [/^\//] : []),
+             new RegExp(`^${prefix}(?:api|auth)(?:/|$)`),
+             new RegExp(`^${prefix}(?:_assets|assets)(?:/|$)`),
