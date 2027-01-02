@@ -120,3 +120,16 @@ under /api/. Keep native traffic private. Run python -m unittest inside the logi
 Verify anonymous API rejection, form and origin protection, event streaming, archive write rejection,
 current Thread redirects, and logout through the public host. Restore the original password gate before
 switching back to direct native proxying.
+
+### Optional Guardian home
+
+Apply `workmate-guardian.patch` last and add `VITE_WORKMATE_GUARDIAN=1` to the navigation build.
+Run the login service with WEB_GUARDIAN=1, PYTHONPATH pointing at the deployed repository and
+CODE_ANYWHERE_NO_BOT_TOKEN=1. The owner must have a private Guardian topic, a single authorized
+user matching the chat ID, and a running Telegram Gateway. Keep projects.json owner-only.
+
+Set `single_project_thread` to true in threads.json, and set `project_names` to a map from absolute
+directory to display label in projects.json. The authenticated root opens Guardian. The navigation
+action opens the same project list, creation form and archive search. Existing explicit display
+settings still take precedence. The wizard uses the local workspace root, never a remote node.
+Check topic status in Guardian with /new before retrying a request that timed out.

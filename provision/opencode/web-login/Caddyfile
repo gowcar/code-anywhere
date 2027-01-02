@@ -5,7 +5,7 @@
 http://:4110 {
     bind 127.0.0.1
     root * {$WEB_ROOT}
-    @login path / /auth/workmate/current/* /auth/workmate/login /auth/workmate/logout
+    @login path / /auth/workmate/guardian /auth/workmate/current/* /auth/workmate/login /auth/workmate/logout
     @native path /api /api/* /auth /auth/* /_assets/* /assets/*
     @file file
     @foreign {

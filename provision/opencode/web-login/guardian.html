@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Guardian · WorkMate</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f8f6;color:#202925;font:15px/1.55 system-ui,sans-serif}
+main{max-width:810px;margin:auto;padding:26px 22px 64px}header,.row,a.card{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{border-bottom:1px solid #dce1dc;padding-bottom:18px}header b{font-size:18px;letter-spacing:-.04em}a{color:#236451;text-decoration:none}
+h1{font-size:34px;letter-spacing:-.05em;margin:30px 0 2px}h2{font-size:17px;margin:27px 0 11px}p,small{color:#62726b;margin:5px 0 12px}p:empty{display:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+a.card,.box{padding:18px;border:1px solid #dce1dc;background:#fff;border-radius:13px;color:inherit;overflow-wrap:anywhere}
+a.card:hover,.old:hover{background:#eef6f1;border-color:#84af99}i{font-style:normal;color:#477761}
+form{margin:0}input,button{font:inherit;border-radius:8px;padding:10px 13px}
+input{flex:1;min-width:0;border:1px solid #bcc9c2;font-size:16px;background:white;color:inherit}
+button{background:#195e48;color:white;cursor:pointer;border:none;font-weight:550}button:hover{background:#104433}
+small{display:block;margin:7px 0 0}.old{display:block;padding:10px 2px;border-bottom:1px solid #dce1dc;overflow-wrap:anywhere}
+@media(max-width:520px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}a.card,.box{padding:13px}.row{flex-wrap:wrap}}
+@media(prefers-color-scheme:dark){body{background:#151b18;color:#f3f5f4}a.card,.box,input{background:#202b25;border-color:#405147}small,p,i,a{color:#a0ccba}a.card:hover,.old:hover{background:#243e34}}
+</style></head><body><main>
+<header><b>WorkMate</b><a href="/auth/workmate/logout">退出登录</a></header>
+<h1>Guardian</h1><p>项目与会话管理</p>
+<h2>当前项目</h2><div class="grid">@@cards@@</div>
+<h2>新建项目</h2>
+<form class="box" method="post" action="/auth/workmate/guardian">
+<div class="row"><input aria-label="项目名称" name="name" required maxlength="80" placeholder="项目名称，例如 sxf-workmate"><button name="confirm" value="create">创建项目</button></div>
+<small>在本机 ~/workspace 创建目录、外脑、OpenCode 主会话和同名 Telegram 话题。模型验证需要一点时间，请勿重复提交。</small>
+<p role="alert">@@error@@</p></form>
+<h2>历史归档</h2>
+<form class="row" action="/auth/workmate/guardian" method="get"><input name="q" aria-label="搜索归档" placeholder="搜索项目、标题或对话内容" value="@@query@@"><button>搜索</button></form>
+<small>留空搜索可查看全部归档。要改名、归档或恢复项目，请在 Telegram 联系 Guardian。</small>
+@@old@@</main></body></html>

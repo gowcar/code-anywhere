@@ -1,0 +1,62 @@
+diff --git a/packages/app/src/env.d.ts b/packages/app/src/env.d.ts
+index ef580d3..cd0da2e 100644
+--- a/packages/app/src/env.d.ts
++++ b/packages/app/src/env.d.ts
+@@ -1,2 +1,3 @@
+ interface ImportMetaEnv {
++  readonly VITE_WORKMATE_GUARDIAN?: string
+   readonly VITE_WORKMATE_NAVIGATION?: string
+diff --git a/packages/app/src/session/screen.tsx b/packages/app/src/session/screen.tsx
+index 4499f20..92adf70 100644
+--- a/packages/app/src/session/screen.tsx
++++ b/packages/app/src/session/screen.tsx
+@@ -239,2 +239,3 @@ function SessionScreenContent(props: {
+     if (!info?.time.archived) return
++    if (import.meta.env.VITE_WORKMATE_GUARDIAN === "1" && info.metadata?.workmate_retired) return "retired"
+     const thread = info.metadata?.workmate_thread ?? info.metadata?.code_anywhere_thread
+@@ -487,5 +488,10 @@ function SessionScreenContent(props: {
+             <span>已归档，只读</span>
+-            <a class="underline" target="_self" rel="external" href={`/auth/workmate/current/${thread()}`}>
+-              前往本项目当前主会话 →
+-            </a>
++            <button
++              class="underline"
++              onClick={() => window.location.assign(thread() === "retired"
++                ? "/auth/workmate/guardian"
++                : `/auth/workmate/current/${thread()}`)}
++            >
++              {thread() === "retired" ? "返回 Guardian →" : "前往本项目当前主会话 →"}
++            </button>
+           </div>
+diff --git a/packages/app/src/shell/navigation/list.tsx b/packages/app/src/shell/navigation/list.tsx
+index 0e573ca..a10ba0b 100644
+--- a/packages/app/src/shell/navigation/list.tsx
++++ b/packages/app/src/shell/navigation/list.tsx
+@@ -308,5 +308,5 @@ export function NavigationList(props: NavigationListProps) {
+             icon="edit"
+-            label={language.t("command.session.new")}
++            label={import.meta.env.VITE_WORKMATE_GUARDIAN === "1" ? "Guardian · 项目管理" : language.t("command.session.new")}
+             keybind={command.keybindParts("tab.new")}
+-            onClick={props.onNewSession}
++            onClick={import.meta.env.VITE_WORKMATE_GUARDIAN === "1" ? () => window.location.assign("/auth/workmate/guardian") : props.onNewSession}
+           />
+diff --git a/packages/app/src/shell/navigation/model.ts b/packages/app/src/shell/navigation/model.ts
+index 5e34775..3bd8a37 100644
+--- a/packages/app/src/shell/navigation/model.ts
++++ b/packages/app/src/shell/navigation/model.ts
+@@ -133,3 +133,3 @@ export const DEFAULT_NAVIGATION: NavigationSettings = {
+   rowDetails: "compact",
+-  show: "week",
++  show: import.meta.env?.VITE_WORKMATE_GUARDIAN === "1" ? "all" : "week",
+   showDays: SHOW_DAYS.default,
+diff --git a/packages/app/src/shell/titlebar/titlebar.tsx b/packages/app/src/shell/titlebar/titlebar.tsx
+index 65ae648..3f0d5c6 100644
+--- a/packages/app/src/shell/titlebar/titlebar.tsx
++++ b/packages/app/src/shell/titlebar/titlebar.tsx
+@@ -271,2 +271,6 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
+             const openDraft = (draftID: string) => {
++              if (import.meta.env.VITE_WORKMATE_GUARDIAN === "1") {
++                window.location.assign("/auth/workmate/guardian")
++                return false
++              }
+               const route = layout.route()

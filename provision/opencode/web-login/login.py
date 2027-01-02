@@ -21,7 +21,8 @@ def archived_thread(path):
     with sqlite3.connect(db, uri=True, timeout=2) as conn:
         row = conn.execute(
             """SELECT coalesce(json_extract(metadata,'$.workmate_thread'),
-                               json_extract(metadata,'$.code_anywhere_thread'))
+                               json_extract(metadata,'$.code_anywhere_thread'),
+                               json_extract(metadata,'$.workmate_retired'))
                FROM session_v2 WHERE id=? AND time_archived IS NOT NULL""",
             (matched[1],),
         ).fetchone()
@@ -52,6 +53,8 @@ HEADERS = {
 def destination(value):
     # Only OpenCode routes. Never reflect a URL, token or login query.
     path = value.partition("?")[0]
+    if path == PREFIX + "/guardian":
+        return path
     if re.fullmatch(r"/auth/workmate/current/thr_[a-f0-9]{32}", path):
         return path
     if re.fullmatch(r"/(?:server|session|settings)(?:/[a-zA-Z0-9_.~-]+)*/?", path):
@@ -144,11 +147,16 @@ def app_for(origin, password, clock=time.monotonic):
     async def home(req):
         if sessions.get(req.cookies.get(COOKIE), -1) <= clock():
             return redirect(PREFIX + "/login?" + urlencode({"next": destination(req.path)}))
+        if req.path == "/" and os.environ.get("WEB_GUARDIAN") == "1":
+            return redirect(PREFIX + "/guardian")
         try:
             return redirect(landing(origin, req.match_info.get("thread", os.environ["LANDING_THREAD"])))
         except sqlite3.Error:
             return redirect("/index.html")
 
+    if os.environ.get("WEB_GUARDIAN") == "1":
+        from guardian_web import install
+        install(app, origin, lambda req: sessions.get(req.cookies.get(COOKIE), -1) > clock(), redirect, HEADERS)
     app.router.add_get("/", home)
     app.router.add_get(PREFIX + "/current/{thread}", home)
     app.router.add_get("/check", check)
