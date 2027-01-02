@@ -11,7 +11,7 @@ import uuid
 
 MAX_FRAME = 2 * 1024 * 1024
 MAX_FILE = 512 * 1024
-CAPABILITIES = {"node.info", "fs.read", "fs.write", "shell.run", "usb.inspect"}
+CAPABILITIES = {"node.info", "fs.read", "fs.write", "shell.run", "usb.inspect", "life.inspect"}
 EXECUTION_MODES = {"project", "trusted_full"}
 
 

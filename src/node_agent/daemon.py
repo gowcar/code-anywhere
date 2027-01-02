@@ -23,6 +23,29 @@ from .policy import (MAX_FILE, MAX_FRAME, grant, load_config, require, restricte
 MAX_OUTPUT = 2 * 1024 * 1024
 
 
+async def inspect_life(project, request_id, params):
+    """Opt-in, fixed local reader. No caller-supplied program, path, URL or shell."""
+    payload = json.dumps(dict(project=project, id=request_id, params=params)).encode()
+    if len(payload) > 4096:
+        raise ValueError("Life query too large")
+    proc = await asyncio.create_subprocess_exec(
+        "/usr/bin/sudo", "-n", "/opt/mini-agents/life-inspect",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        raw, _ = await asyncio.wait_for(proc.communicate(payload), 15)
+    finally:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+    if proc.returncode:
+        raise RuntimeError("Life inspection unavailable or query refused")
+    data = json.loads(raw)
+    if not isinstance(data, dict) or len(json.dumps(data)) > MAX_FRAME - 1024:
+        raise ValueError("Invalid Life response")
+    return data
+
+
 class NodeDaemon:
     def __init__(self, config_path, state):
         self.config_path = Path(config_path)
@@ -76,6 +99,13 @@ class NodeDaemon:
         except sqlite3.IntegrityError:
             raise PermissionError("Node request was already used") from None
         method, params, project = message["method"], message["params"], message["project_id"]
+        if method == "life.inspect":
+            require(value, method)
+            result = await inspect_life(project, message["id"], params)
+            # Do not release private results after an in-flight revocation or key rotation.
+            current = verify(message, load_config(self.config_path))
+            require(current, method)
+            return result
         if method == "node.info":
             require(value, method)
             return {"node_id": load_config(self.config_path)["node_id"], "os": platform.system(),

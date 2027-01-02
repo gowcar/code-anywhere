@@ -66,6 +66,32 @@ class NodeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PermissionError):
             await self.node.request(message)
 
+    async def test_life_read_is_explicit_project_only_and_revocable(self):
+        self.doc.update(project_id="p", execution_mode="trusted_full")
+        self.save()
+        proxy = NodeConnection(self.config)
+        self.assertNotIn("node_life_inspect", build_mcp(proxy).tools)
+        with self.assertRaises(PermissionError):
+            await proxy.call("life.inspect", {"action": "status"})
+        with self.assertRaises(PermissionError):
+            await self.call("life.inspect")
+        self.value["capabilities"] = ["node.info", "life.inspect"]
+        self.save()
+        self.assertIn("node_life_inspect", build_mcp(proxy).tools)
+        with self.assertRaises(PermissionError):
+            await self.call("shell.start", {"command": "pwd"})
+        with patch("src.node_agent.daemon.inspect_life", return_value={"rows": []}) as reader:
+            self.assertEqual(await self.call("life.inspect", {"action": "status"}), {"rows": []})
+            self.assertEqual(reader.await_args.args[0], "p")
+
+        async def revoke(*args):
+            self.value["enabled"] = False
+            self.save()
+            return {"rows": ["private"]}
+        with patch("src.node_agent.daemon.inspect_life", side_effect=revoke):
+            with self.assertRaises(PermissionError):
+                await self.call("life.inspect")
+
     async def test_disabled_capability_and_configuration_mode(self):
         self.value["capabilities"].remove("fs.write")
         self.save()
