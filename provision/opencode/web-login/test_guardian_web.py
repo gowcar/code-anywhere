@@ -32,3 +32,17 @@ class ArchiveSearch(unittest.TestCase):
                     self.assertIn('&lt;archive&gt;', history('https://example.invalid', q))
                 for q in ['current', 'private', 'unknown']:
                     self.assertEqual(history('https://example.invalid', q), '')
+
+
+class ProjectNotes(unittest.TestCase):
+    def test_stable_thread_description_escaped(self):
+        from guardian_web import project_card, read_note, save_note
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, 'home', return_value=Path(folder)):
+            t = 'thr_' + 'a'*32
+            other = 'thr_' + 'b'*32
+            save_note(t, ' 管理实例 </textarea><script> ')
+            self.assertEqual(read_note(other), '')
+            self.assertNotIn('<script>', project_card(t, 'demo'))
+            self.assertIn('管理实例', project_card(t, 'renamed'))
+            with self.assertRaises(ValueError):
+                save_note('../other', 'rejected')

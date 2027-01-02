@@ -4,6 +4,8 @@ import base64
 from html import escape
 import json
 import os
+import re
+import tempfile
 from pathlib import Path
 import sqlite3
 from contextlib import closing
@@ -12,6 +14,40 @@ from aiohttp import web
 
 PREFIX = "/auth/workmate"
 URL = PREFIX + "/guardian"
+
+
+def note_path(thread):
+    if not re.fullmatch(r'thr_[a-f0-9]{32}', thread):
+        raise ValueError("Invalid thread")
+    return Path.home()/'.config/code-anywhere/project-notes'/(thread + '.txt')
+
+
+def read_note(thread):
+    try:
+        return note_path(thread).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def save_note(thread, text):
+    path = note_path(thread)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', encoding='utf-8', delete=False) as tmp:
+        tmp.write(text.strip() + '\n')
+    os.replace(tmp.name, path)
+
+
+def project_card(tid, name):
+    about = escape(read_note(tid))
+    label = escape(name)
+    return f"""<article class="card"><a href="{PREFIX}/current/{escape(tid)}">
+        <div class="row"><b>{label}</b><i>↗</i></div>
+        <div class="summary">{about or '尚未填写项目说明'}</div></a>
+        <details><summary>编辑说明</summary>
+        <form method="post" action="{URL}">
+        <input type="hidden" name="thread" value="{escape(tid)}">
+        <textarea name="about" maxlength="240" required aria-label="{label} 项目说明">{about}</textarea>
+        <button name="confirm" value="describe">保存说明</button></form></details></article>"""
 
 
 def projects():
@@ -86,6 +122,15 @@ def install(app, origin, authorized, redirect, headers):
             if req.headers.get('Origin') != origin or req.content_type != 'application/x-www-form-urlencoded':
                 return web.Response(status=403, headers=headers)
             data = await req.post()
+            about = data.get('about', '').strip()
+            if len(about) > 240:
+                return web.Response(status=400, text='项目说明最多 240 字。', headers=headers)
+            if data.get('confirm') == 'describe':
+                thread = data.get('thread', '')
+                if not about or not any(thread == t for t, _, _ in projects()):
+                    return web.Response(status=400, text='请确认项目和说明。', headers=headers)
+                save_note(thread, about)
+                return redirect(URL)
             if data.get('confirm') != 'create':
                 return web.Response(status=400, headers=headers)
             if lock.locked():
@@ -93,6 +138,8 @@ def install(app, origin, authorized, redirect, headers):
             async with lock:
                 try:
                     tid = await create(data.get('name','').strip())
+                    if about:
+                        save_note(tid, about)
                     return redirect(PREFIX + '/current/' + tid)
                 except ValueError as e:
                     error = str(e) if str(e).startswith(('名称须','请在','项目目录','已有流程')) else '请检查项目名称和目录。'
@@ -101,8 +148,7 @@ def install(app, origin, authorized, redirect, headers):
         entries = projects()
         primary = os.environ['LANDING_THREAD']
         entries.sort(key=lambda row: (row[0] != primary, row[1].casefold()))
-        cards = ''.join(f'<a class="card" href="{PREFIX}/current/{escape(tid)}"><b>{escape(name)}</b><i>↗</i></a>'
-                        for tid, name, _ in entries)
+        cards = ''.join(project_card(tid, name) for tid, name, _ in entries)
         q = req.query.get('q','').strip()[:100]
         old = await asyncio.to_thread(history, origin, q) if 'q' in req.query else ''
         if 'q' in req.query and not old:

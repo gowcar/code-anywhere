@@ -1,0 +1,13 @@
+@guardian path /auth/workmate/guardian
+handle @guardian {
+    route {
+        forward_auth unix/{$LOGIN_SOCKET} {
+            uri /check
+        }
+        reverse_proxy unix/{$GUARDIAN_SOCKET} {
+            header_up -Cookie
+            header_up -Authorization
+            header_up X-Guardian-Verified 1
+        }
+    }
+}
