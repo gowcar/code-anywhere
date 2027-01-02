@@ -1,0 +1,37 @@
+{
+    admin off
+    auto_https off
+}
+http://:4110 {
+    bind 127.0.0.1
+    root * {$WEB_ROOT}
+    @login path / /auth/workmate/current/* /auth/workmate/login /auth/workmate/logout
+    @native path /api /api/* /auth /auth/* /_assets/* /assets/*
+    @file file
+    @foreign {
+        header Origin *
+        not header Origin {$ORIGIN}
+    }
+    route {
+        respond @foreign 403
+        reverse_proxy @login unix/{$LOGIN_SOCKET} {
+            header_down -Authorization
+        }
+        forward_auth unix/{$LOGIN_SOCKET} {
+            uri /check
+            copy_headers Authorization
+        }
+        encode gzip
+        header Cache-Control "no-cache"
+        header Content-Security-Policy "{$WEB_CSP}"
+        file_server @file
+        reverse_proxy @native 127.0.0.1:4100 {
+            header_up -Cookie
+            header_down -WWW-Authenticate
+            header_down -Set-Cookie
+            flush_interval -1
+        }
+        rewrite * /index.html
+        file_server
+    }
+}

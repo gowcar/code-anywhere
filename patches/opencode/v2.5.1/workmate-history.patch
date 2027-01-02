@@ -1,0 +1,55 @@
+diff --git a/packages/app/src/session/screen.tsx b/packages/app/src/session/screen.tsx
+index fa9b866..4499f20 100644
+--- a/packages/app/src/session/screen.tsx
++++ b/packages/app/src/session/screen.tsx
+@@ -235,2 +235,10 @@ function SessionScreenContent(props: {
+
++  const liveThread = createMemo(() => {
++    if (import.meta.env.VITE_WORKMATE_NAVIGATION !== "1") return
++    const info = session.data.info()
++    if (!info?.time.archived) return
++    const thread = info.metadata?.workmate_thread ?? info.metadata?.code_anywhere_thread
++    if (typeof thread === "string" && /^thr_[a-f0-9]{32}$/.test(thread)) return thread
++  })
++
+   const composer = createActiveSessionRegion({
+@@ -461,15 +469,26 @@ function SessionScreenContent(props: {
+           ResizeObserver pass. */}
+-      <div class="relative z-[70] flex h-0 shrink-0 flex-col justify-end">
+-        <Show when={composer.active()} keyed>
+-          {(model) => (
+-            <ActiveSessionComposerRegion
+-              session={session}
+-              view={props.view}
+-              screen={props.screen}
+-              model={model}
+-              suggestionBoundary={timeline.visible}
+-            />
+-          )}
+-        </Show>
+-      </div>
++      <Show when={liveThread()} fallback={
++        <div class="relative z-[70] flex h-0 shrink-0 flex-col justify-end">
++          <Show when={composer.active()} keyed>
++            {(model) => (
++              <ActiveSessionComposerRegion
++                session={session}
++                view={props.view}
++                screen={props.screen}
++                model={model}
++                suggestionBoundary={timeline.visible}
++              />
++            )}
++          </Show>
++        </div>
++      }>
++        {(thread) => (
++          <div class="flex shrink-0 items-center justify-center gap-3 p-4 text-13-regular" data-workmate-history>
++            <span>已归档，只读</span>
++            <a class="underline" target="_self" rel="external" href={`/auth/workmate/current/${thread()}`}>
++              前往本项目当前主会话 →
++            </a>
++          </div>
++        )}
++      </Show>
+       <Show when={!isDesktop() && !!session.identity.params.id && bottomMobileTabs()}>{mobileTabs()}</Show>

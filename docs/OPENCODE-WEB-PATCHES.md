@@ -89,3 +89,34 @@ This exposes the native Navigation section and search results, and defaults to S
 Explicit preferences still win. Empty Telegram placeholders marked with boolean metadata
 `workmate_empty_topic` gain activity on first reply. Document navigations go to the authenticated origin
 so login and the landing session work with an installed service worker. Keep the server on ca.2.
+
+For the single-owner form-login deployment, apply `workmate-history.patch` after the navigation patch.
+An archived session carrying `workmate_thread` or `code_anywhere_thread` displays a link to the current
+generation in place of the composer. The route reads the current Thread on every request.
+
+### Single-owner Web entry
+
+Use the Caddyfile in `provision/opencode/web-login` on a private loopback upstream. Serve HTTPS through a
+trusted ingress which overwrites X-Workmate-IP with the client IP and forwards Host, Origin and Cookie.
+Strip Authorization from outbound responses. Keep native OpenCode on loopback port 4100 with its password.
+Do not proxy the login socket directly. Its private /check endpoint gives credentials to Caddy.
+The two local services run as the workspace owner. Use a private socket directory and umask 077.
+Run login.py with the project virtualenv and Caddy with the provided Caddyfile. Both read these environment variables.
+
+| Variable | Purpose |
+|---|---|
+| ORIGIN | Public HTTPS origin without trailing slash |
+| WEB_ROOT | Absolute static app dist path, excluding source maps |
+| WEB_CSP | Native CSP with the built index inline theme script hash |
+| LOGIN_SOCKET | Absolute path to the private Unix socket |
+| PASSWORD_FILE | Owner-only file with the native OpenCode password |
+| LANDING_THREAD | Logical Thread ID for the default entry |
+| THREAD_DB | Absolute logical Thread SQLite path |
+| SESSION_DB | Absolute OpenCode ca.2 SQLite path, opened read-only |
+
+Login is at /auth/workmate/login and logout uses a confirmation form at /auth/workmate/logout.
+Sessions expire after seven days or a login process restart. CLI requests can authenticate explicitly
+under /api/. Keep native traffic private. Run python -m unittest inside the login directory before rollout.
+Verify anonymous API rejection, form and origin protection, event streaming, archive write rejection,
+current Thread redirects, and logout through the public host. Restore the original password gate before
+switching back to direct native proxying.

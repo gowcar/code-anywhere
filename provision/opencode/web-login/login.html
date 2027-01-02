@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>WorkMate · 登录</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;place-items:center;min-height:100svh;font:15px system-ui,sans-serif;background:#f6f6f3;color:#20221f}
+main{width:min(360px,88vw);padding:32px;border:1px solid #dddeda;border-radius:20px;background:white}
+b{letter-spacing:-.05em;font-size:26px}small{display:block;margin:4px 0 30px;color:#73756f}
+input,button{font:inherit;border-radius:9px;padding:12px;width:100%;border:1px solid #aaa}
+input{display:block;margin-top:8px;font-size:16px}button{background:#212520;color:white;font-weight:600;cursor:pointer;border:0;margin-top:18px}
+p{color:#bb4735;margin:12px 0 0}p:empty{display:none}
+@media(prefers-color-scheme:dark){body{background:#151715;color:#eee}main{background:#222421;border-color:#383a36}small{color:#b7bcb3}button{background:#e5eae1;color:#171917}p{color:#ff9682}}
+</style></head><body><main><b>WorkMate</b><small>@@origin@@</small>
+<form action="@@action@@" method="post">
+<input type="hidden" name="next" value="@@target@@">@@input@@
+<p role="alert">@@message@@</p><button type="submit">@@button@@</button>
+</form></main></body></html>
