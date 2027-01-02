@@ -38,6 +38,15 @@ class WebLogin(AioHTTPTestCase):
             self.assertTrue(r.cookies[COOKIE][attr])
         return {COOKIE: r.cookies[COOKIE].value}
 
+    async def test_navigation_preserves_form_origin_and_head_is_read_only(self):
+        for path in ['/login', '/logout']:
+            for method in ['HEAD', 'GET']:
+                r = await self.client.request(method, PREFIX + path, allow_redirects=False)
+                self.assertEqual(r.status, 200)
+                self.assertEqual(r.headers['Referrer-Policy'], 'same-origin')
+        r = await self.client.post(PREFIX + '/login', data={'password': 'fixture'}, headers={'Origin': 'null'})
+        self.assertEqual(r.status, 403)
+
     async def test_rotation(self):
         cookies = await self.login()
         for sid in ['ses_one', 'ses_successor']:

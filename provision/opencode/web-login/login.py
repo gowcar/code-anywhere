@@ -47,7 +47,7 @@ HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
+    "Referrer-Policy": "same-origin",
 }
 
 
@@ -105,7 +105,7 @@ def app_for(origin, password, clock=time.monotonic):
         return web.Response(status=401, headers=HEADERS)
 
     async def signin(req):
-        if req.method == "GET":
+        if req.method in ("GET", "HEAD"):
             return form(req.query.get("next", "/"))
         if req.headers.get("Origin") != origin or req.content_type != "application/x-www-form-urlencoded":
             return web.Response(status=403, headers=HEADERS)
@@ -136,7 +136,7 @@ def app_for(origin, password, clock=time.monotonic):
         return res
 
     async def signout(req):
-        if req.method == "GET":
+        if req.method in ("GET", "HEAD"):
             return form("/", logout=True)
         if req.headers.get("Origin") != origin:
             return web.Response(status=403, headers=HEADERS)
