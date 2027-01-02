@@ -8,6 +8,7 @@ import re
 import secrets
 import time
 import sqlite3
+from contextlib import closing
 from urllib.parse import urlencode
 
 from aiohttp import web
@@ -18,7 +19,7 @@ def archived_thread(path):
     if not matched:
         return None
     db = Path(os.environ["SESSION_DB"]).as_uri() + "?mode=ro"
-    with sqlite3.connect(db, uri=True, timeout=2) as conn:
+    with closing(sqlite3.connect(db, uri=True, timeout=2)) as conn:
         row = conn.execute(
             """SELECT coalesce(json_extract(metadata,'$.workmate_thread'),
                                json_extract(metadata,'$.code_anywhere_thread'),
@@ -31,7 +32,7 @@ def archived_thread(path):
 
 def landing(origin, thread):
     db = Path(os.environ['THREAD_DB']).as_uri() + '?mode=ro'
-    with sqlite3.connect(db, uri=True, timeout=2) as conn:
+    with closing(sqlite3.connect(db, uri=True, timeout=2)) as conn:
         row = conn.execute('SELECT active_sid FROM logical_threads WHERE id=?', (thread,)).fetchone()
     if not row or not re.fullmatch(r'ses_[a-zA-Z0-9_-]+', row[0]):
         return '/index.html'

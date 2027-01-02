@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 
 from aiohttp import web
 
@@ -14,7 +15,7 @@ URL = PREFIX + "/guardian"
 
 
 def projects():
-    with sqlite3.connect(Path(os.environ['THREAD_DB']).as_uri() + '?mode=ro', uri=True) as db:
+    with closing(sqlite3.connect(Path(os.environ['THREAD_DB']).as_uri() + '?mode=ro', uri=True)) as db:
         rows = db.execute("""SELECT id,directory,active_sid FROM logical_threads
                              WHERE id NOT IN (SELECT thread_id FROM thread_retired)""").fetchall()
     config = json.loads((Path.home()/'.config/code-anywhere/projects.json').read_text())
@@ -24,7 +25,7 @@ def projects():
 
 def history(origin, query):
     server = base64.urlsafe_b64encode(origin.encode()).decode().rstrip('=')
-    with sqlite3.connect(Path(os.environ['SESSION_DB']).as_uri() + '?mode=ro', uri=True) as db:
+    with closing(sqlite3.connect(Path(os.environ['SESSION_DB']).as_uri() + '?mode=ro', uri=True)) as db:
         rows = db.execute("""SELECT s.id, coalesce(p.name,''), s.title,
             date(coalesce(s.time_idle,s.time_created)/1000,'unixepoch','+8 hours')
             FROM session_v2 s JOIN project p ON p.id=s.project_id
@@ -35,9 +36,13 @@ def history(origin, query):
             AND (?='' OR instr(lower(p.name||' '||s.title),lower(?))>0
                  OR EXISTS(SELECT 1 FROM session_message m WHERE m.session_id=s.id
                     AND m.type='user' AND instr(lower(json_extract(m.data,'$.text')),lower(?))>0)
+                 OR EXISTS(SELECT 1 FROM session_message a, json_each(a.data,'$.content') part
+                    WHERE a.session_id=s.id AND a.type='assistant' AND part.type='object'
+                    AND json_extract(part.value,'$.type')='text'
+                    AND instr(lower(json_extract(part.value,'$.text')),lower(?))>0)
                  OR EXISTS(SELECT 1 FROM session_part r WHERE r.session_id=s.id
                     AND r.type='text' AND instr(lower(json_extract(r.data,'$.text')),lower(?))>0))
-            ORDER BY coalesce(s.time_idle,s.time_created) DESC""", (query,)*4).fetchall()
+            ORDER BY coalesce(s.time_idle,s.time_created) DESC""", (query,)*5).fetchall()
     return ''.join(f'<a class="old" href="/server/{server}/session/{escape(sid)}">'
                    f'<small>{escape(date)} · {escape(name)}</small>{escape(title or name)}</a>'
                    for sid, name, title, date in rows)
