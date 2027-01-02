@@ -327,7 +327,17 @@ class Bridge:
             chat_id = chat.id if chat else None
         thread = self.store.get(chat_id, tid) if chat_id and tid else None
         if not thread:
-            return
+            target = self.store.archived_destination(chat_id, tid) if chat_id and tid else None
+            if not target:
+                return
+            user = update.effective_user
+            if user and (0 in self.allowed_users or user.id in self.allowed_users):
+                if update.callback_query:
+                    await update.callback_query.answer("本话题已归档，请进入当前项目。")
+                elif message and (message.text or message.caption or message.effective_attachment):
+                    await self.bot.send_message(chat_id=chat_id, message_thread_id=tid,
+                                                text="本话题已归档，未执行请求。请前往 " + target)
+            raise ApplicationHandlerStop
         user = update.effective_user
         if not stopped and (not user or (0 not in self.allowed_users and user.id not in self.allowed_users)):
             raise ApplicationHandlerStop

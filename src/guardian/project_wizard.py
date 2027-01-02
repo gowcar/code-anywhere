@@ -556,7 +556,7 @@ This server directory contains connection instructions only.
             elif job['state'] == 'thread':
                 job = self.state.save(job, 'topic_unknown')
                 try:
-                    topic = await bot.create_forum_topic(chat_id=job['chat_id'], name=data['name'] + ' · OpenCode')
+                    topic = await bot.create_forum_topic(chat_id=job['chat_id'], name=data['name'] if config.get('project_names') else data['name'] + ' · OpenCode')
                 except (BadRequest, Forbidden):
                     self.state.save(job, 'thread')
                     raise

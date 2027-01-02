@@ -21,13 +21,17 @@ class ThreadClient:
         self.url = native.url
         self.roots = [Path(p).expanduser().resolve() for p in project_roots]
         self.seeds, self.run_coordinator = seeds, run
+        self.single_project_thread = False
         self.runtime = ThreadRuntime(native, store, public_url=public_url, native_sessions=True)
 
     @classmethod
     def configured(cls, url, password, config, *, run=False):
-        return cls(OpenCodeClient(url, password), ThreadStore(Path(config['state'])),
+        instance = cls(OpenCodeClient(url, password), ThreadStore(Path(config['state'])),
                    project_roots=config.get('project_roots', []),
                    public_url=config.get('public_url', ''), seeds=config.get('threads', []), run=run)
+
+        instance.single_project_thread = bool(config.get("single_project_thread"))
+        return instance
 
     async def __aenter__(self):
         await self.native.__aenter__()
@@ -76,6 +80,11 @@ class ThreadClient:
                 directory = Path(info['location']['directory']).resolve()
                 if not directory.is_dir() or not any(directory != r and directory.is_relative_to(r) for r in self.roots):
                     continue
+                if self.single_project_thread:
+                    # Nested folders belong to the top-level project. A second root session
+                    # must not silently create another Telegram topic for the same project.
+                    if any(directory.is_relative_to(Path(t['directory']).resolve()) for t in self.store.all()):
+                        continue
                 users = await self.native.request('GET', f"/api/session/{info['id']}/message",
                                                   params={'type': 'user', 'limit': '1'})
                 if not users['data']:

@@ -72,6 +72,15 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         await self.event('session.tool.called')
         self.assertNotIn(7, self.bridge.drafts.turns)
 
+    async def test_archived_topic_points_to_owner_without_forwarding(self):
+        self.store.db.execute("insert into archived_topics values(42,8,'Guardian')")
+        update = SimpleNamespace(api_kwargs={}, callback_query=None, effective_chat=SimpleNamespace(id=42),
+            effective_user=SimpleNamespace(id=100), effective_message=SimpleNamespace(message_thread_id=8, text="hi"))
+        with self.assertRaises(ApplicationHandlerStop):
+            await self.bridge.handle_update(update, None)
+        self.assertIn("Guardian", self.bot.send_message.await_args.kwargs["text"])
+        self.client.prompt.assert_not_awaited()
+
     async def test_foreign_session_cannot_reach_bound_topic(self):
         await self.bridge.event({"type": "session.text.delta", "data": {"sessionID": "ses_other", "delta": "secret"}})
         self.bot.send_message.assert_not_awaited()

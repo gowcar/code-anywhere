@@ -49,6 +49,8 @@ class MemoryProjects:
                             brain=json.loads(raw)
                             if brain.get('node_config'): remote.add(directory)
                             if active: add(directory, brain)
+            for entry in found.values():
+                entry['name'] = config.get('project_names', {}).get(entry['directory'], entry['name'])
         # Remote projects are represented only by their authoritative Node brain.
         remote.update(p['directory'] for p in found.values() if p['brain'].get('node_config'))
         return sorted((p for p in found.values() if p['brain'].get('node_config') or p['directory'] not in remote),

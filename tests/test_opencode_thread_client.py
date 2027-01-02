@@ -103,6 +103,16 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.native.session('ses_old'))['id'], 'ses_old')
         self.assertEqual((await self.native.session(newest))['id'], newest)
 
+    async def test_single_project_skips_duplicate_root_discovery(self):
+        self.client.single_project_thread = True
+        directory = Path(self.thread["directory"]).resolve()
+        self.client.roots = [directory.parent]
+        self.native.request = AsyncMock(return_value={"data": [
+            {"id": "ses_extra", "location": {"directory": str(directory)}}]})
+        await self.client.discover()
+        self.native.request.assert_awaited_once()
+        self.assertEqual(len(self.store.all()), 1)
+
     async def test_retired_test_thread_cannot_create_another_topic(self):
         self.store.retire(self.thread['id'])
         self.assertEqual(self.store.all(), [])

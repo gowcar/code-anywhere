@@ -25,6 +25,10 @@ class Store:
                 session_id TEXT NOT NULL UNIQUE, directory TEXT NOT NULL,
                 PRIMARY KEY(chat_id, topic_id)
             );
+            CREATE TABLE IF NOT EXISTS archived_topics (
+                chat_id INTEGER NOT NULL, topic_id INTEGER NOT NULL, destination TEXT NOT NULL,
+                PRIMARY KEY(chat_id,topic_id)
+            );
             CREATE TABLE IF NOT EXISTS delivered (
                 key TEXT PRIMARY KEY, telegram_id INTEGER
             );
@@ -52,6 +56,11 @@ class Store:
 
     def threads(self):
         return [dict(row) for row in self.db.execute("SELECT * FROM threads")]
+
+    def archived_destination(self, chat_id, topic_id):
+        row = self.db.execute("SELECT destination FROM archived_topics WHERE chat_id=? AND topic_id=?",
+                              (chat_id, topic_id)).fetchone()
+        return row[0] if row else None
 
     def get(self, chat_id, topic_id):
         row = self.db.execute("SELECT * FROM threads WHERE chat_id=? AND topic_id=?",
