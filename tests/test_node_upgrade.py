@@ -45,6 +45,10 @@ class NodeUpgradeTests(unittest.TestCase):
 
     def run_launchctl(self, args, **kwargs):
         self.calls.append(args)
+        if Path(args[0]).name == 'lsregister':
+            self.assertEqual(args[1:], ['-f', str(self.updater.app)])
+            self.assertTrue(self.updater.info.is_file())
+            return SimpleNamespace(returncode=0)
         action = args[1]
         if action == 'print':
             return SimpleNamespace(returncode=0 if args[2].split('/')[-1] in self.loaded else 1)

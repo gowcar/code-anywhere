@@ -24,7 +24,7 @@ class ProvisioningTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.home = Path(self.tmp.name) / 'remote'
+        self.home = Path(self.tmp.name).resolve() / 'remote'
         self.home.mkdir()
         self.root = self.home / 'workspace'
         self.root.mkdir()
