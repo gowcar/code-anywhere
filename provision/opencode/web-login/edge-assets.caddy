@@ -1,0 +1,23 @@
+# Optional edge snippet inside the same HTTPS site, after the Origin guard.
+# Set BUNDLE_ROOT to a verified copy containing only _assets/ and precompressed siblings.
+# Use the same upstream as the site. Only the cookie check crosses the tunnel.
+@bundle {
+    method GET HEAD
+    path_regexp bundle ^/_assets/[^/]+-[A-Za-z0-9_-]{8,}\.[a-zA-Z0-9]+$
+    file {
+        root {$BUNDLE_ROOT}
+    }
+}
+route @bundle {
+    forward_auth {$WORKMATE_UPSTREAM} {
+        uri /auth/workmate/assets-check
+        header_up -Authorization
+        header_down -Authorization
+        header_down -WWW-Authenticate
+    }
+    header Cache-Control "private, max-age=31536000, immutable"
+    file_server {
+        root {$BUNDLE_ROOT}
+        precompressed gzip
+    }
+}
