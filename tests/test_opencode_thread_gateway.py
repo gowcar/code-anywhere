@@ -217,7 +217,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_new_native_root_session_is_adopted_only_under_configured_project_roots(self):
         from unittest.mock import AsyncMock
-        self.gateway.project_roots = [Path(self.temp.name)]
+        self.gateway.project_roots = [Path(self.temp.name).resolve()]
         self.gateway.runtime.compactions = AsyncMock()
         project = Path(self.temp.name) / 'new-project'
         project.mkdir()
@@ -266,7 +266,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_native_web_creation_without_title_stays_successful_and_can_be_named_later(self):
         from unittest.mock import AsyncMock
-        self.gateway.project_roots = [Path(self.temp.name)]
+        self.gateway.project_roots = [Path(self.temp.name).resolve()]
         self.gateway.runtime.compactions = AsyncMock()
         project = Path(self.temp.name) / 'native-web'
         project.mkdir()
@@ -283,7 +283,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_adoption_failure_does_not_turn_committed_native_creation_into_a_ui_error(self):
         from unittest.mock import AsyncMock
-        self.gateway.project_roots = [Path(self.temp.name)]
+        self.gateway.project_roots = [Path(self.temp.name).resolve()]
         self.gateway.runtime.compactions = AsyncMock()
         project = Path(self.temp.name) / 'retry-adoption'
         project.mkdir()
